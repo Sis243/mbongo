@@ -1332,11 +1332,11 @@ export class TransactionsService {
           amount: record.amount,
           currency: record.currency,
           reference,
-          metadata: {
+          metadata: JSON.stringify({
             source: 'withdrawal_code',
             code: record.code,
             agentPhone: agentUser?.phone ?? body.agentPhone ?? '',
-          },
+          }),
         },
       }),
       this.prisma.withdrawalCode.update({

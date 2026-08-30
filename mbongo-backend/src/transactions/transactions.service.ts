@@ -1326,7 +1326,7 @@ export class TransactionsService {
       }),
       this.prisma.transaction.create({
         data: {
-          walletId: wallet.id,
+          senderId: record.userId,
           type: 'WITHDRAWAL',
           status: 'SUCCESS',
           amount: record.amount,

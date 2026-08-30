@@ -25,6 +25,7 @@ import { InboxModule } from './inbox/inbox.module';
 import { FaqModule } from './faq/faq.module';
 import { SupportModule } from './support/support.module';
 import { BankModule } from './bank/bank.module';
+import { SavingsGoalsModule } from './savings-goals/savings-goals.module';
 
 @Module({
   imports: [
@@ -52,6 +53,7 @@ import { BankModule } from './bank/bank.module';
     FaqModule,
     SupportModule,
     BankModule,
+    SavingsGoalsModule,
   ],
   controllers: [AppController, MerchantController],
   providers: [

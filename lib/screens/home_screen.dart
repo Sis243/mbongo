@@ -31,6 +31,8 @@ import 'bill_pay/bill_pay_screen.dart';
 import 'profile/share_profile_screen.dart';
 import 'qr/qr_scan_router.dart';
 import 'withdrawal_code/withdrawal_code_screen.dart';
+import 'savings/savings_screen.dart';
+import 'referral/referral_screen.dart';
 import '../services/kyc_guard_service.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -77,6 +79,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ServiceItem(title: 'Factures', icon: Icons.receipt_long_rounded, isNew: true),
       ServiceItem(title: 'Scanner QR', icon: Icons.qr_code_scanner_rounded, isNew: true),
       ServiceItem(title: 'Mon QR', icon: Icons.qr_code_rounded),
+      ServiceItem(title: 'Épargne', icon: Icons.savings_rounded, isNew: true),
+      ServiceItem(title: 'Parrainage', icon: Icons.group_add_rounded),
     ];
 
     final wallet = walletAsync.valueOrNull;
@@ -711,6 +715,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
     if (title.contains('Taux')) return AppColors.gold;
     if (title.contains('Payer')) return AppColors.green;
+    if (title.contains('Épargne')) return const Color(0xFF00C853);
+    if (title.contains('Parrainage')) return AppColors.gold;
     return palette.accent;
   }
 
@@ -730,6 +736,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (title.contains('Payer')) return const MerchantPaymentScreen();
     if (title.contains('Factures')) return const BillPayScreen();
     if (title.contains('Mon QR')) return const ShareProfileScreen();
+    if (title.contains('Épargne')) return const SavingsScreen();
+    if (title.contains('Parrainage')) return const ReferralScreen();
     return null;
   }
 

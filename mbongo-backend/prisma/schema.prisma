@@ -130,6 +130,7 @@ model User {
   inboxItems          UserInboxItem[]
   supportTickets      SupportTicket[]
   withdrawalCodes     WithdrawalCode[]
+  savingsGoals        SavingsGoal[]
 
   @@index([status])
 }
@@ -800,4 +801,22 @@ model UserInboxItem {
 
   @@index([userId, createdAt])
   @@index([userId, readAt])
+}
+
+model SavingsGoal {
+  id           String    @id @default(uuid())
+  userId       String
+  name         String
+  emoji        String?
+  targetAmount Float
+  savedAmount  Float     @default(0)
+  currency     String    @default("CDF")
+  deadline     DateTime?
+  status       String    @default("ACTIVE")
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  user         User      @relation(fields: [userId], references: [id])
+
+  @@index([userId, status])
 }

@@ -14,6 +14,7 @@ import { CreateTransferDto } from './dto/create-transfer.dto';
 import { CreateTvPaymentDto } from './dto/create-tv-payment.dto';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
 import { CreateExchangeDto } from './dto/create-exchange.dto';
+import { CreateWithdrawalCodeDto, RedeemWithdrawalCodeDto } from './dto/create-withdrawal-code.dto';
 import { TransactionsService } from './transactions.service';
 
 @ApiTags('Transactions')
@@ -275,6 +276,21 @@ export class TransactionsController {
   ) {
     if (!body.accountId?.trim()) throw new BadRequestException('accountId requis');
     return this.transactionsService.transferAccountToWallet(user.userId, body.accountId.trim(), body.amount);
+  }
+
+  @Post('withdrawal-code/generate')
+  generateWithdrawalCode(@Body() body: CreateWithdrawalCodeDto, @CurrentUser() user: JwtRequestUser) {
+    return this.transactionsService.generateWithdrawalCode(user.userId, body);
+  }
+
+  @Post('withdrawal-code/redeem')
+  redeemWithdrawalCode(@Body() body: RedeemWithdrawalCodeDto, @CurrentUser() user: JwtRequestUser) {
+    return this.transactionsService.redeemWithdrawalCode(body, user.userId);
+  }
+
+  @Get('withdrawal-code/mine')
+  getMyWithdrawalCodes(@CurrentUser() user: JwtRequestUser) {
+    return this.transactionsService.getMyWithdrawalCodes(user.userId);
   }
 }
 

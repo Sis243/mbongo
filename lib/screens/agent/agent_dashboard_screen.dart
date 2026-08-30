@@ -8,6 +8,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../widgets/common/mbongo_money_particles.dart';
 import 'agent_cashin_screen.dart';
+import 'agent_redeem_code_screen.dart';
 
 final agentProfileProvider = FutureProvider<Map<String, dynamic>>((ref) async {
   final client = ref.read(dioClientProvider);
@@ -124,6 +125,14 @@ class AgentDashboardScreen extends ConsumerWidget {
                     title: 'Cash-Out',
                     subtitle: 'Retirer de l\'argent du compte d\'un client',
                     onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AgentCashOutScreen())),
+                  ),
+                  const SizedBox(height: 12),
+                  _ActionCard(
+                    icon: Icons.qr_code_rounded,
+                    color: const Color(0xFF7C4DFF),
+                    title: 'Code de retrait',
+                    subtitle: 'Valider le code à 6 chiffres d\'un client',
+                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AgentRedeemCodeScreen())),
                   ),
                   const SizedBox(height: 18),
                   statsAsync.when(

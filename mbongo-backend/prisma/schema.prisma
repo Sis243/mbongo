@@ -129,6 +129,7 @@ model User {
   linkedBankAccounts  LinkedBankAccount[]
   inboxItems          UserInboxItem[]
   supportTickets      SupportTicket[]
+  withdrawalCodes     WithdrawalCode[]
 
   @@index([status])
 }
@@ -612,6 +613,24 @@ model MerchantRole {
 
   @@index([merchantId])
   @@index([role])
+}
+
+model WithdrawalCode {
+  id          String   @id @default(uuid())
+  code        String   @unique
+  userId      String
+  amount      Float
+  currency    String   @default("CDF")
+  status      String   @default("PENDING") // PENDING | USED | EXPIRED | CANCELLED
+  expiresAt   DateTime
+  usedAt      DateTime?
+  usedByAgent String?
+  createdAt   DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id])
+
+  @@index([code])
+  @@index([userId, status])
 }
 
 model TransactionFee {

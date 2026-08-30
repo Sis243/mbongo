@@ -17,6 +17,7 @@ import { CreateMoneyRequestDto } from './dto/create-money-request.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { CreateTvPaymentDto } from './dto/create-tv-payment.dto';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
+import { CreateWithdrawalCodeDto, RedeemWithdrawalCodeDto } from './dto/create-withdrawal-code.dto';
 import type { SmsAdapter } from '../sms/sms-adapter.interface';
 
 const DEFAULT_FEE_RULES: Record<string, { maxAmount: number; fixedFee: number; percentFee: number; agentFixedCommission: number; agentPercentCommission: number }> = {
@@ -1267,5 +1268,92 @@ export class TransactionsService {
       toCurrency: to,
       appliedRate,
     };
+  }
+
+  // ── Withdrawal codes (cardless cash) ────────────────────────────────────
+
+  async generateWithdrawalCode(userId: string, body: CreateWithdrawalCodeDto) {
+    const wallet = await this.prisma.wallet.findUnique({ where: { userId } });
+    if (!wallet) throw new NotFoundException('Wallet introuvable');
+    if (wallet.balance < body.amount) throw new BadRequestException('Solde insuffisant');
+
+    // Cancel any existing PENDING code for this user
+    await this.prisma.withdrawalCode.updateMany({
+      where: { userId, status: 'PENDING' },
+      data: { status: 'CANCELLED' },
+    });
+
+    const code = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000); // 2 hours
+
+    const record = await this.prisma.withdrawalCode.create({
+      data: {
+        code,
+        userId,
+        amount: body.amount,
+        currency: body.currency ?? 'CDF',
+        expiresAt,
+      },
+    });
+
+    return {
+      code: record.code,
+      amount: record.amount,
+      currency: record.currency,
+      expiresAt: record.expiresAt,
+    };
+  }
+
+  async redeemWithdrawalCode(body: RedeemWithdrawalCodeDto, agentUserId: string) {
+    const record = await this.prisma.withdrawalCode.findUnique({ where: { code: body.code.trim() } });
+    if (!record) throw new NotFoundException('Code introuvable ou invalide');
+    if (record.status !== 'PENDING') throw new BadRequestException('Ce code a déjà été utilisé ou annulé');
+    if (new Date() > record.expiresAt) {
+      await this.prisma.withdrawalCode.update({ where: { id: record.id }, data: { status: 'EXPIRED' } });
+      throw new BadRequestException('Ce code a expiré');
+    }
+
+    const wallet = await this.prisma.wallet.findUnique({ where: { userId: record.userId } });
+    if (!wallet || wallet.balance < record.amount) throw new BadRequestException('Solde insuffisant');
+
+    const agentUser = await this.prisma.user.findUnique({ where: { id: agentUserId }, select: { phone: true, name: true } });
+    const reference = this.createReference('WDC');
+
+    await this.prisma.$transaction([
+      this.prisma.wallet.update({
+        where: { id: wallet.id },
+        data: { balance: { decrement: record.amount } },
+      }),
+      this.prisma.transaction.create({
+        data: {
+          walletId: wallet.id,
+          type: 'WITHDRAWAL',
+          status: 'SUCCESS',
+          amount: record.amount,
+          currency: record.currency,
+          reference,
+          metadata: {
+            source: 'withdrawal_code',
+            code: record.code,
+            agentPhone: agentUser?.phone ?? body.agentPhone ?? '',
+          },
+        },
+      }),
+      this.prisma.withdrawalCode.update({
+        where: { id: record.id },
+        data: { status: 'USED', usedAt: new Date(), usedByAgent: agentUser?.phone ?? body.agentPhone },
+      }),
+    ]);
+
+    return { success: true, amount: record.amount, currency: record.currency, reference };
+  }
+
+  async getMyWithdrawalCodes(userId: string) {
+    const codes = await this.prisma.withdrawalCode.findMany({
+      where: { userId },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+    });
+    return { data: codes };
   }
 }

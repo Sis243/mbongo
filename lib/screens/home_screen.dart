@@ -30,6 +30,7 @@ import 'withdraw/withdraw_screen.dart';
 import 'bill_pay/bill_pay_screen.dart';
 import 'profile/share_profile_screen.dart';
 import 'qr/qr_scan_router.dart';
+import 'withdrawal_code/withdrawal_code_screen.dart';
 import '../services/kyc_guard_service.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
@@ -66,6 +67,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ServiceItem(title: 'Changer', icon: Icons.currency_exchange_rounded),
       ServiceItem(title: 'International', icon: Icons.public_rounded, isSoon: true),
       ServiceItem(title: 'Retirer', icon: Icons.download_rounded, isNew: true),
+      ServiceItem(title: 'Code retrait', icon: Icons.qr_code_rounded, isNew: true),
       ServiceItem(title: 'Mes cartes', icon: Icons.credit_card_rounded),
       ServiceItem(title: 'Unites', icon: Icons.phone_android_rounded),
       ServiceItem(title: 'Abonnement TV', icon: Icons.tv_rounded),
@@ -701,6 +703,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (title.contains('Changer')) return AppColors.gold;
     if (title.contains('International')) return AppColors.blueSoft;
     if (title.contains('Retirer')) return AppColors.orange;
+    if (title.contains('Code retrait')) return const Color(0xFF7C4DFF);
     if (title.contains('cartes')) return palette.accentStrong;
     if (title.contains('Unites')) return AppColors.orange;
     if (title.contains('TV')) return AppColors.gold;
@@ -716,6 +719,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (title.contains('Demander')) return const RequestMoneyScreen();
     if (title.contains('Changer')) return const ExchangeMoneyScreen();
     if (title.contains('International')) return const TransferInternationalScreen();
+    if (title.contains('Code retrait')) return const WithdrawalCodeScreen();
     if (title.contains('Retirer')) return const WithdrawScreen();
     if (title.contains('cartes')) return const VirtualCardsScreen();
     if (title.contains('Unites')) return const BuyAirtimeScreen();

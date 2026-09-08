@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -97,7 +98,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
             ),
           ],
 
-          if (widget.testCode != null) ...[
+          if (kDebugMode && widget.testCode != null) ...[
             Container(
               padding: const EdgeInsets.all(14),
               margin: const EdgeInsets.only(bottom: 14),

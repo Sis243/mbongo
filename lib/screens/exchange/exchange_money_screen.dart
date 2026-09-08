@@ -5,7 +5,6 @@ import '../../core/api/dio_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../core/utils/money.dart';
-import '../../features/wallet/data/wallet_repository.dart';
 import '../../features/wallet/presentation/wallet_notifier.dart';
 import '../../models/account_model.dart';
 import '../../widgets/cards/wallet_card.dart';
@@ -26,18 +25,25 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
 
   final amountController = TextEditingController();
   bool isLoading = false;
-  List<Map<String, dynamic>> _currencies = [];
+  double _buyRate = 2350; // 1 USD = 2350 CDF pour acheter des USD
+  double _sellRate = 2250; // 1 USD = 2250 CDF pour vendre des USD
 
   @override
   void initState() {
     super.initState();
-    _loadCurrencies();
+    _loadRates();
   }
 
-  Future<void> _loadCurrencies() async {
+  Future<void> _loadRates() async {
     try {
-      final list = await ref.read(walletRepositoryProvider).fetchCurrencies();
-      if (mounted) setState(() => _currencies = list);
+      final client = ref.read(dioClientProvider);
+      final data = await client.get('/exchange/rates');
+      if (mounted) {
+        setState(() {
+          _buyRate = ((data['buyRate'] as num?) ?? 2350).toDouble();
+          _sellRate = ((data['sellRate'] as num?) ?? 2250).toDouble();
+        });
+      }
     } catch (_) {}
   }
 
@@ -51,30 +57,20 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
     return double.tryParse(value.replaceAll(',', '.').trim()) ?? 0;
   }
 
-  double _rateFor(String code) {
-    final entry = _currencies
-        .where((c) => c['code'] == code || c['id'] == code)
-        .firstOrNull;
-    if (entry != null) {
-      return ((entry['rate'] ?? 1) as num).toDouble();
-    }
-    return code == 'CDF' ? 2000.0 : 1.0;
-  }
-
   double _convertedAmount(double amount) {
-    final rateFrom = _rateFor(fromCurrency);
-    final rateTo = _rateFor(toCurrency);
-    if (rateFrom == 0) return 0;
-    // amount / rateFrom gives USD equivalent, * rateTo gives target currency
-    return amount / rateFrom * rateTo;
+    if (fromCurrency == 'CDF') {
+      return amount / _buyRate; // CDF → USD
+    } else {
+      return amount * _sellRate; // USD → CDF
+    }
   }
 
   String _rateText() {
-    final rateFrom = _rateFor(fromCurrency);
-    final rateTo = _rateFor(toCurrency);
-    if (rateFrom == 0) return '—';
-    final converted = rateTo / rateFrom;
-    return '1 $fromCurrency = ${converted.toStringAsFixed(converted < 1 ? 4 : 0)} $toCurrency';
+    if (fromCurrency == 'CDF') {
+      return '1 USD = ${_buyRate.toStringAsFixed(0)} CDF (achat)';
+    } else {
+      return '1 USD = ${_sellRate.toStringAsFixed(0)} CDF (vente)';
+    }
   }
 
   void _switchCurrencies() {
@@ -113,21 +109,17 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
 
     setState(() => isLoading = true);
     try {
-      await ref.read(walletRepositoryProvider).exchange(
-            fromCurrency: fromCurrency,
-            toCurrency: toCurrency,
-            amount: amount,
-          );
+      final client = ref.read(dioClientProvider);
+      final direction = fromCurrency == 'CDF' ? 'CDF_TO_USD' : 'USD_TO_CDF';
+      await client.post('/exchange/execute', {'amount': amount, 'direction': direction});
 
       if (!mounted) return;
       setState(() => isLoading = false);
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            "Échange effectué : $amount $fromCurrency → ${converted.toStringAsFixed(2)} $toCurrency",
-          ),
-        ),
+        SnackBar(content: Text(
+          "Échange effectué : ${amount.toStringAsFixed(fromCurrency == 'CDF' ? 0 : 4)} $fromCurrency → ${converted.toStringAsFixed(fromCurrency == 'CDF' ? 4 : 0)} $toCurrency",
+        )),
       );
       Navigator.pop(context);
     } on ApiException catch (e) {

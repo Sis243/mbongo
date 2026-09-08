@@ -78,7 +78,7 @@ export class TransactionsController {
         where: { agentId: agent.id },
         orderBy: { createdAt: 'desc' },
         take: 50,
-        select: { id: true, type: true, amount: true, fee: true, currency: true, status: true, createdAt: true, reference: true },
+        select: { id: true, type: true, amount: true, fee: true, currency: true, status: true, createdAt: true, reference: true, senderId: true, receiverId: true },
       }),
       this.prisma.cashAgentCommissionPayout.findMany({
         where: { agentId: agent.id },
@@ -86,6 +86,13 @@ export class TransactionsController {
         take: 20,
       }),
     ]);
+
+    // Resolve client names/phones for agent transactions
+    const userIds = [...new Set([...txns.map(t => t.senderId), ...txns.map(t => t.receiverId)].filter(Boolean))] as string[];
+    const users = userIds.length > 0
+      ? await this.prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, name: true, phone: true } })
+      : [];
+    const userMap = Object.fromEntries(users.map(u => [u.id, u]));
 
     const cdfCurrency = await this.prisma.currency.findUnique({ where: { id: 'CDF' } });
     const cdfRate = cdfCurrency?.rate ?? 2350;
@@ -100,20 +107,25 @@ export class TransactionsController {
       zone: agent.location,
       dailyCashInLimit: agent.dailyCashInLimit,
       dailyCashOutLimit: agent.dailyCashOutLimit,
-      commissionFixe: 0,
-      commissionPercent: 0,
       isActive: agent.status === 'ACTIVE',
-      transactions: txns.map((t) => ({
-        id: t.id,
-        type: t.type,
-        amount: t.amount,
-        fee: t.fee,
-        commission: Number((t.fee * 0.5).toFixed(2)),
-        currency: t.currency,
-        status: t.status,
-        createdAt: t.createdAt.toISOString(),
-        reference: t.reference,
-      })),
+      transactions: txns.map((t) => {
+        const isDeposit = t.type.includes('DEPOSIT') || t.type.includes('CASH_IN') || t.type.includes('agent_cashin');
+        const clientId = isDeposit ? t.receiverId : t.senderId;
+        const client = clientId ? userMap[clientId] : null;
+        return {
+          id: t.id,
+          type: t.type,
+          amount: t.amount,
+          fee: t.fee,
+          commission: Number((t.fee * 0.5).toFixed(2)),
+          currency: t.currency,
+          status: t.status,
+          createdAt: t.createdAt.toISOString(),
+          reference: t.reference,
+          clientName: client?.name ?? null,
+          clientPhone: client?.phone ?? null,
+        };
+      }),
       payouts: payouts.map((p) => ({
         id: p.id,
         amount: p.amount,

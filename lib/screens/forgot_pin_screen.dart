@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 
 import '../core/theme/app_colors.dart';
@@ -124,7 +125,7 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          if (_testCode != null && _step == 1)
+          if (kDebugMode && _testCode != null && _step == 1)
             Container(
               padding: const EdgeInsets.all(14),
               margin: const EdgeInsets.only(bottom: 14),

@@ -10,7 +10,8 @@ import '../../core/theme/mbongo_theme.dart';
 import '../../widgets/common/app_scaffold.dart';
 
 class WithdrawalCodeScreen extends ConsumerStatefulWidget {
-  const WithdrawalCodeScreen({super.key});
+  final double? initialAmount;
+  const WithdrawalCodeScreen({super.key, this.initialAmount});
 
   @override
   ConsumerState<WithdrawalCodeScreen> createState() => _WithdrawalCodeScreenState();
@@ -18,14 +19,24 @@ class WithdrawalCodeScreen extends ConsumerStatefulWidget {
 
 class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
   final _amountCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
   bool _loading = false;
   Map<String, dynamic>? _generatedCode;
   Timer? _countdownTimer;
   Duration _remaining = Duration.zero;
 
   @override
+  void initState() {
+    super.initState();
+    if (widget.initialAmount != null && widget.initialAmount! > 0) {
+      _amountCtrl.text = widget.initialAmount!.toStringAsFixed(0);
+    }
+  }
+
+  @override
   void dispose() {
     _amountCtrl.dispose();
+    _phoneCtrl.dispose();
     _countdownTimer?.cancel();
     super.dispose();
   }
@@ -37,13 +48,13 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
       _snack('Montant minimum : 500 CDF');
       return;
     }
+    final recipientPhone = _phoneCtrl.text.trim();
     setState(() => _loading = true);
     try {
       final client = ref.read(dioClientProvider);
-      final resp = await client.post('/transactions/withdrawal-code/generate', {
-        'amount': amount,
-        'currency': 'CDF',
-      });
+      final body = <String, dynamic>{'amount': amount, 'currency': 'CDF'};
+      if (recipientPhone.isNotEmpty) body['recipientPhone'] = recipientPhone;
+      final resp = await client.post('/transactions/withdrawal-code/generate', body);
       final expiresAt = DateTime.parse(resp['expiresAt'] as String);
       setState(() {
         _generatedCode = Map<String, dynamic>.from(resp as Map);
@@ -142,6 +153,17 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
               hintText: 'ex. 50000',
             ),
           ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _phoneCtrl,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(
+              labelText: 'Envoyer à (optionnel)',
+              prefixIcon: Icon(Icons.person_pin_rounded),
+              hintText: '0970000099 — le code lui sera envoyé par SMS',
+              helperText: 'Laissez vide pour recevoir le code sur votre propre numéro',
+            ),
+          ),
           const SizedBox(height: 24),
           SizedBox(
             height: 54,
@@ -185,13 +207,14 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
             child: Column(
               children: [
                 Text(
-                  expired ? 'CODE EXPIRÉ' : 'VOTRE CODE',
+                  expired ? 'CODE EXPIRÉ' : (_phoneCtrl.text.trim().isNotEmpty ? 'CODE ENVOYÉ À ${_phoneCtrl.text.trim()}' : 'VOTRE CODE'),
                   style: TextStyle(
                     color: expired ? AppColors.muted : palette.accent,
                     fontSize: 11,
                     fontWeight: FontWeight.w900,
-                    letterSpacing: 2,
+                    letterSpacing: 1.5,
                   ),
+                  textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 16),
                 // Code displayed with spacing

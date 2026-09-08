@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/dio_client.dart';
+import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../core/utils/money.dart';
@@ -29,7 +31,7 @@ class WalletScreen extends ConsumerStatefulWidget {
 
 class _WalletScreenState extends ConsumerState<WalletScreen> {
   String _kycStatus = 'non_commence';
-  bool _hideBalance = false;
+  bool _hideBalance = true; // masqué par défaut, PIN requis pour révéler
 
   @override
   void initState() {
@@ -128,7 +130,21 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
                 ])),
                 IconButton(
                   icon: Icon(_hideBalance ? Icons.visibility_rounded : Icons.visibility_off_rounded, color: AppColors.muted),
-                  onPressed: () => setState(() => _hideBalance = !_hideBalance),
+                  onPressed: () async {
+                    if (!_hideBalance) {
+                      // Masquer ne nécessite pas de PIN
+                      setState(() => _hideBalance = true);
+                      return;
+                    }
+                    // Révéler → demande PIN
+                    final pinCtrl = TextEditingController();
+                    final ok = await showDialog<bool>(
+                      context: context,
+                      barrierDismissible: false,
+                      builder: (_) => _WalletPinDialog(pinCtrl: pinCtrl),
+                    );
+                    if (ok == true && mounted) setState(() => _hideBalance = false);
+                  },
                 ),
               ]),
               const SizedBox(height: 14),
@@ -389,6 +405,71 @@ class _WalletScreenState extends ConsumerState<WalletScreen> {
           Icon(Icons.chevron_right_rounded, color: color, size: 18),
         ]),
       ),
+    );
+  }
+}
+
+// Dialog PIN pour révéler le solde wallet
+class _WalletPinDialog extends StatefulWidget {
+  final TextEditingController pinCtrl;
+  const _WalletPinDialog({required this.pinCtrl});
+
+  @override
+  State<_WalletPinDialog> createState() => _WalletPinDialogState();
+}
+
+class _WalletPinDialogState extends State<_WalletPinDialog> {
+  bool _checking = false;
+  String? _error;
+
+  Future<void> _confirm() async {
+    final pin = widget.pinCtrl.text.trim();
+    if (pin.length < 4) { setState(() => _error = 'PIN trop court'); return; }
+    setState(() { _checking = true; _error = null; });
+    try {
+      final client = DioClient(AppStorage());
+      await client.post('/auth/verify-pin', {'pin': pin});
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      if (mounted) setState(() { _checking = false; _error = 'PIN incorrect'; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(children: [
+        Icon(Icons.account_balance_wallet_rounded, color: AppColors.gold, size: 20),
+        SizedBox(width: 8),
+        Text('Voir le solde', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+      ]),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('Confirmez votre code PIN pour afficher votre solde.', style: TextStyle(fontSize: 13, color: AppColors.textSoft)),
+        const SizedBox(height: 16),
+        TextField(
+          controller: widget.pinCtrl,
+          keyboardType: TextInputType.number,
+          obscureText: true,
+          maxLength: 6,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Code PIN',
+            prefixIcon: const Icon(Icons.lock_rounded),
+            errorText: _error,
+            counterText: '',
+          ),
+          onSubmitted: (_) => _confirm(),
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Annuler')),
+        ElevatedButton(
+          onPressed: _checking ? null : _confirm,
+          child: _checking
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : const Text('Confirmer'),
+        ),
+      ],
     );
   }
 }

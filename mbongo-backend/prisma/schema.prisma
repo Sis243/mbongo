@@ -131,6 +131,10 @@ model User {
   supportTickets      SupportTicket[]
   withdrawalCodes     WithdrawalCode[]
   savingsGoals        SavingsGoal[]
+  tontinesCreated     Tontine[]           @relation("TontineCreator")
+  tontineMemberships  TontineMember[]
+  tontineContributions TontineContribution[]
+  monthlyBudgets      MonthlyBudget[]
 
   @@index([status])
 }
@@ -156,9 +160,19 @@ model UserSession {
 model Wallet {
   id            String              @id @default(uuid())
   balance       Float               @default(0)
+  usdBalance    Float               @default(0)
   userId        String              @unique
   user          User                @relation(fields: [userId], references: [id])
   ledgerEntries WalletLedgerEntry[]
+}
+
+model ExchangeRate {
+  id            String   @id @default("USD_CDF")
+  buyRate       Float    @default(2350)
+  sellRate      Float    @default(2250)
+  baseCurrency  String   @default("USD")
+  quoteCurrency String   @default("CDF")
+  updatedAt     DateTime @updatedAt
 }
 
 model Transaction {
@@ -819,4 +833,91 @@ model SavingsGoal {
   user         User      @relation(fields: [userId], references: [id])
 
   @@index([userId, status])
+}
+
+model Tontine {
+  id          String          @id @default(uuid())
+  name        String
+  emoji       String?
+  inviteCode  String          @unique
+  amount      Float
+  currency    String          @default("CDF")
+  frequency   String          @default("MONTHLY")
+  maxMembers  Int
+  startDate   DateTime?
+  status      String          @default("PENDING")
+  createdBy   String
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  creator     User            @relation("TontineCreator", fields: [createdBy], references: [id])
+  members     TontineMember[]
+  rounds      TontineRound[]
+
+  @@index([createdBy])
+  @@index([status])
+  @@index([inviteCode])
+}
+
+model TontineMember {
+  id          String   @id @default(uuid())
+  tontineId   String
+  userId      String
+  orderIndex  Int      @default(0)
+  joinedAt    DateTime @default(now())
+
+  tontine     Tontine  @relation(fields: [tontineId], references: [id])
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@unique([tontineId, userId])
+  @@index([userId])
+}
+
+model TontineRound {
+  id              String                @id @default(uuid())
+  tontineId       String
+  roundNumber     Int
+  beneficiaryId   String
+  targetAmount    Float
+  collectedAmount Float                 @default(0)
+  status          String                @default("PENDING")
+  dueDate         DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime              @default(now())
+
+  tontine         Tontine               @relation(fields: [tontineId], references: [id])
+  contributions   TontineContribution[]
+
+  @@unique([tontineId, roundNumber])
+  @@index([tontineId, status])
+}
+
+model TontineContribution {
+  id        String       @id @default(uuid())
+  roundId   String
+  userId    String
+  amount    Float
+  currency  String       @default("CDF")
+  paidAt    DateTime     @default(now())
+
+  round     TontineRound @relation(fields: [roundId], references: [id])
+  user      User         @relation(fields: [userId], references: [id])
+
+  @@unique([roundId, userId])
+  @@index([userId])
+}
+
+model MonthlyBudget {
+  id          String   @id @default(uuid())
+  userId      String
+  category    String
+  limitAmount Float
+  currency    String   @default("CDF")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user        User     @relation(fields: [userId], references: [id])
+
+  @@unique([userId, category])
+  @@index([userId])
 }

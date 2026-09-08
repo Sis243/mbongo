@@ -553,6 +553,20 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
     );
   }
 
+  void _showFullImage(File file) {
+    Navigator.push(context, MaterialPageRoute(
+      builder: (_) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: const Text('Aperçu')),
+        body: InteractiveViewer(
+          minScale: 0.5,
+          maxScale: 5.0,
+          child: Center(child: Image.file(file, fit: BoxFit.contain)),
+        ),
+      ),
+    ));
+  }
+
   Widget _thumb(String label, File? file) {
     final palette = MbongoThemeController.current;
     return Column(
@@ -567,24 +581,31 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
           ),
         ),
         const SizedBox(height: 6),
-        Container(
-          height: 84,
-          decoration: BoxDecoration(
-            color: palette.panelAlt,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(
-              color: AppColors.border.withValues(alpha: 0.22),
+        GestureDetector(
+          onTap: file == null ? null : () => _showFullImage(file),
+          child: Container(
+            height: 160,
+            decoration: BoxDecoration(
+              color: palette.panelAlt,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: AppColors.border.withValues(alpha: 0.22),
+              ),
             ),
+            clipBehavior: Clip.antiAlias,
+            child: file == null
+                ? const Center(
+                    child: Icon(
+                      Icons.image_not_supported_outlined,
+                      color: AppColors.darkMuted,
+                    ),
+                  )
+                : Stack(children: [
+                    Positioned.fill(child: Image.file(file, fit: BoxFit.cover)),
+                    const Positioned(right: 6, bottom: 6,
+                      child: Icon(Icons.zoom_in_rounded, color: Colors.white, size: 18, shadows: [Shadow(blurRadius: 4)])),
+                  ]),
           ),
-          clipBehavior: Clip.antiAlias,
-          child: file == null
-              ? const Center(
-                  child: Icon(
-                    Icons.image_not_supported_outlined,
-                    color: AppColors.darkMuted,
-                  ),
-                )
-              : Image.file(file, fit: BoxFit.cover),
         ),
       ],
     );

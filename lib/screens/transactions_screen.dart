@@ -1,9 +1,12 @@
+import 'dart:io';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../core/theme/app_colors.dart';
 import '../core/theme/mbongo_theme.dart';
@@ -276,6 +279,22 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     };
   }
 
+  Map<String, Map<String, double>> _statsByCurrency(List<Map<String, dynamic>> txs) {
+    final Map<String, Map<String, double>> result = {};
+    for (final tx in txs) {
+      final cur = _currencyOf(tx);
+      final amount = _toDouble(tx['amount']);
+      final isCredit = (tx['isCredit'] ?? false) == true;
+      result[cur] ??= {'credits': 0, 'debits': 0};
+      if (isCredit) {
+        result[cur]!['credits'] = (result[cur]!['credits'] ?? 0) + amount;
+      } else {
+        result[cur]!['debits'] = (result[cur]!['debits'] ?? 0) + amount;
+      }
+    }
+    return result;
+  }
+
   Map<String, double> _categoryTotals(List<Map<String, dynamic>> txs) {
     final Map<String, double> totals = {};
 
@@ -299,7 +318,8 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
 
   Future<void> _exportPdf(List<Map<String, dynamic>> txs) async {
     final pdf = pw.Document();
-    final stats = _stats(txs);
+    final statsByCur = _statsByCurrency(txs);
+    final currencies = statsByCur.keys.toList()..sort();
 
     pdf.addPage(
       pw.MultiPage(
@@ -324,16 +344,33 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
             ),
           ),
           pw.SizedBox(height: 18),
-          pw.Row(
-            children: [
-              _pdfStatCard('Entrees', stats['credits'] ?? 0),
-              pw.SizedBox(width: 10),
-              _pdfStatCard('Sorties', stats['debits'] ?? 0),
-              pw.SizedBox(width: 10),
-              _pdfStatCard('Solde net', stats['net'] ?? 0),
-            ],
-          ),
-          pw.SizedBox(height: 18),
+          ...currencies.map((cur) {
+            final s = statsByCur[cur]!;
+            final credits = s['credits'] ?? 0;
+            final debits = s['debits'] ?? 0;
+            final net = credits - debits;
+            return pw.Column(
+              crossAxisAlignment: pw.CrossAxisAlignment.start,
+              children: [
+                pw.Text(
+                  cur,
+                  style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: PdfColors.blue800),
+                ),
+                pw.SizedBox(height: 4),
+                pw.Row(
+                  children: [
+                    _pdfStatCard('Entrees ($cur)', credits),
+                    pw.SizedBox(width: 10),
+                    _pdfStatCard('Sorties ($cur)', debits),
+                    pw.SizedBox(width: 10),
+                    _pdfStatCard('Net ($cur)', net),
+                  ],
+                ),
+                pw.SizedBox(height: 12),
+              ],
+            );
+          }),
+          pw.SizedBox(height: 6),
           pw.TableHelper.fromTextArray(
             headerStyle: pw.TextStyle(
               fontWeight: pw.FontWeight.bold,
@@ -366,6 +403,28 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
     await Printing.layoutPdf(
       onLayout: (PdfPageFormat format) async => bytes,
       name: 'mbongo_transactions.pdf',
+    );
+  }
+
+  Future<void> _exportCsv(List<Map<String, dynamic>> txs) async {
+    final buf = StringBuffer();
+    buf.writeln('Date,Libellé,Type,Sens,Montant,Devise,Statut');
+    for (final tx in txs) {
+      final date = DateTime.tryParse((tx['date'] ?? '').toString()) ?? DateTime.now();
+      final label = (tx['label'] ?? '').toString().replaceAll(',', ' ');
+      final type = (tx['type'] ?? '').toString();
+      final sens = (tx['isCredit'] == true) ? 'Entrée' : 'Sortie';
+      final amount = _toDouble(tx['amount']).toStringAsFixed(2);
+      final currency = _currencyOf(tx);
+      final status = (tx['status'] ?? '').toString();
+      buf.writeln('${_formatDate(date)},$label,$type,$sens,$amount,$currency,$status');
+    }
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/mbongo_transactions.csv');
+    await file.writeAsString(buf.toString());
+    await Share.shareXFiles(
+      [XFile(file.path, mimeType: 'text/csv')],
+      subject: 'MBONGO — Historique transactions',
     );
   }
 
@@ -439,6 +498,11 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
       appBar: MbongoSubAppBar(
         title: 'Mouvements',
         actions: [
+          IconButton(
+            tooltip: 'Exporter CSV',
+            onPressed: filtered.isEmpty ? null : () => _exportCsv(filtered),
+            icon: const Icon(Icons.table_chart_rounded),
+          ),
           IconButton(
             tooltip: 'Exporter PDF',
             onPressed: filtered.isEmpty ? null : () => _exportPdf(filtered),

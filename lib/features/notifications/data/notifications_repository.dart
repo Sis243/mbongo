@@ -38,16 +38,16 @@ class NotificationsRepository {
   const NotificationsRepository(this._client);
 
   Future<({List<AppNotification> items, int unread})> fetchInbox({int page = 1}) async {
-    final resp = await _client.get('/notifications/me');
-    final list = resp['data'];
+    final resp = await _client.get('/inbox');
+    final list = resp['items'];
     final items = list is List
         ? list.map((e) => AppNotification.fromMap(Map<String, dynamic>.from(e as Map))).toList()
         : <AppNotification>[];
-    final unreadResp = await _client.get('/notifications/unread-count');
+    final unreadResp = await _client.get('/inbox/unread-count');
     final unread = (unreadResp['count'] as num?)?.toInt() ?? 0;
     return (items: items, unread: unread);
   }
 
-  Future<void> markRead(String id) => _client.patch('/notifications/$id/read', {});
-  Future<void> markAllRead() => _client.post('/notifications/read-all', {});
+  Future<void> markRead(String id) => _client.patch('/inbox/$id/read', {});
+  Future<void> markAllRead() => _client.patch('/inbox/read-all', {});
 }

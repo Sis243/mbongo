@@ -310,6 +310,8 @@ class AgentPayoutsScreen extends ConsumerWidget {
     final type = t['type']?.toString() ?? '';
     final currency = t['currency']?.toString() ?? 'CDF';
     final isCashOut = type.contains('cashout') || type.contains('withdrawal');
+    final clientName = t['clientName']?.toString();
+    final clientPhone = t['clientPhone']?.toString();
     final date = t['createdAt'] != null
         ? DateFormat('dd MMM yyyy', 'fr_FR').format(
             DateTime.parse(t['createdAt'].toString()).toLocal())
@@ -347,6 +349,11 @@ class AgentPayoutsScreen extends ConsumerWidget {
                   type.replaceAll('-', ' ').toUpperCase(),
                   style: const TextStyle(color: AppColors.text, fontSize: 12, fontWeight: FontWeight.w800),
                 ),
+                if (clientName != null || clientPhone != null)
+                  Text(
+                    [if (clientName != null) clientName, if (clientPhone != null) clientPhone].join(' · '),
+                    style: const TextStyle(color: AppColors.cyan, fontSize: 11, fontWeight: FontWeight.w700),
+                  ),
                 Text(
                   '${fmt.format(amount)} $currency · $date',
                   style: const TextStyle(color: AppColors.textSoft, fontSize: 11),

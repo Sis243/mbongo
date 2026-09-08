@@ -71,7 +71,7 @@ export class OtpService {
       this.logger.warn(`Email OTP échoué: ${(emailResult.reason as Error)?.message}`);
     }
 
-    const isTest = process.env.NODE_ENV !== 'production' || process.env.OTP_TEST_MODE === 'true';
+    const isTest = process.env.OTP_TEST_MODE === 'true';
 
     return {
       sent: smsSent || emailSent,

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:camera/camera.dart' as camera;
 import 'package:file_picker/file_picker.dart';
@@ -325,6 +327,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       if (picked == null) return;
       if (!File(picked.path).existsSync()) { _toast('Le selfie importé est introuvable.'); return; }
       if (!mounted) return;
+      // Validation qualité selfie
+      final rejection = await _validateKycImage(picked.path, isSelfie: true);
+      if (rejection != null && mounted) {
+        _showKycRejection(rejection, isSelfie: true);
+        return;
+      }
       setState(() => kycSelfie = picked);
       await _persistDraft();
     } catch (error) {
@@ -346,6 +354,12 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             );
       if (picked == null || !mounted) return;
       if (!File(picked.path).existsSync()) { _toast('La pièce importée est introuvable.'); return; }
+      // Validation qualité document
+      final rejection = await _validateKycImage(picked.path, isSelfie: false);
+      if (rejection != null && mounted) {
+        _showKycRejection(rejection, isSelfie: false);
+        return;
+      }
       setState(() {
         if (isFront) { kycDocumentFront = picked; } else { kycDocumentBack = picked; }
       });
@@ -353,6 +367,103 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     } catch (error) {
       _toast(_cameraErrorMessage(error, fallback: 'Impossible d\'importer la pièce.'));
     }
+  }
+
+  // Compteur de refus par type (selfie / document)
+  int _selfieRejections = 0;
+  int _docRejections = 0;
+
+  // Valide l'image et retourne un objet refus structuré, ou null si OK
+  Future<_KycRejection?> _validateKycImage(String path, {required bool isSelfie}) async {
+    try {
+      final bytes = await File(path).readAsBytes();
+      final size = bytes.lengthInBytes;
+
+      // Décoder l'image pour avoir dimensions + pixels
+      final codec = await ui.instantiateImageCodec(Uint8List.fromList(bytes));
+      final frame = await codec.getNextFrame();
+      final img = frame.image;
+      final w = img.width;
+      final h = img.height;
+
+      // 1. Trop petite
+      if (w < 400 || h < 400) {
+        return _KycRejection(
+          code: 'too_small',
+          title: 'Image trop petite',
+          detail: 'Résolution détectée : $w×$h px.\n'
+              'Rapprochez-vous du document (à moins de 40 cm) pour '
+              'obtenir une résolution suffisante. Le texte doit être parfaitement lisible.',
+        );
+      }
+
+      // 2. Fichier trop léger (image toute noire ou quasi vide)
+      if (size < 20000) {
+        return _KycRejection(
+          code: 'too_dark_or_empty',
+          title: 'Photo trop sombre ou vide',
+          detail: isSelfie
+              ? 'Le selfie est presque entièrement noir.\nAllumez une lumière face à vous et réessayez.'
+              : 'Le document est invisible sur la photo.\nPoser la pièce sur une surface blanche bien éclairée.',
+        );
+      }
+
+      // 3. Analyse de luminosité sur un échantillon de pixels
+      final byteData = await img.toByteData(format: ui.ImageByteFormat.rawRgba);
+      if (byteData != null) {
+        double totalBrightness = 0;
+        int samples = 0;
+        // Échantillonner 1 pixel sur 200 pour la performance
+        final step = 4 * 200;
+        for (int i = 0; i + 3 < byteData.lengthInBytes; i += step) {
+          final r = byteData.getUint8(i);
+          final g = byteData.getUint8(i + 1);
+          final b = byteData.getUint8(i + 2);
+          totalBrightness += 0.299 * r + 0.587 * g + 0.114 * b;
+          samples++;
+        }
+        if (samples > 0) {
+          final avg = totalBrightness / samples;
+          if (avg < 45) {
+            return _KycRejection(
+              code: 'too_dark',
+              title: 'Photo trop sombre',
+              detail: 'Luminosité moyenne : ${avg.round()}/255.\n'
+                  'Placez-vous face à une fenêtre ou allumez une lampe '
+                  'directement sur ${isSelfie ? "votre visage et la feuille" : "le document"}. '
+                  'Évitez les contre-jours.',
+            );
+          }
+          if (avg > 230) {
+            return _KycRejection(
+              code: 'overexposed',
+              title: 'Photo surexposée',
+              detail: 'Luminosité trop forte (${avg.round()}/255).\n'
+                  'Éloignez la source de lumière ou baissez la luminosité '
+                  'de votre écran si vous capturez un document affiché.',
+            );
+          }
+        }
+      }
+      return null; // image valide
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _showKycRejection(_KycRejection rejection, {required bool isSelfie}) {
+    if (isSelfie) { _selfieRejections++; } else { _docRejections++; }
+    final attempts = isSelfie ? _selfieRejections : _docRejections;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _KycCaptureRejectionSheet(
+        rejection: rejection,
+        attempt: attempts,
+        isSelfie: isSelfie,
+      ),
+    );
   }
 
   Future<void> _pickKycDocumentFile({required bool isFront}) async {
@@ -862,55 +973,8 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               ),
               const SizedBox(height: 14),
 
-              // Illustration — feuille à tenir
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 18),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  children: [
-                    const Icon(Icons.face_rounded, color: Colors.white70, size: 50),
-                    const SizedBox(height: 10),
-                    // Feuille simulée
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: Colors.grey.shade300),
-                      ),
-                      child: Column(
-                        children: [
-                          Text(
-                            nameCtrl.text.trim().isNotEmpty
-                                ? nameCtrl.text.trim().toUpperCase()
-                                : 'VOTRE NOM COMPLET',
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              color: Colors.black87,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 12,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          const Text(
-                            'MBONGO',
-                            style: TextStyle(
-                              color: Colors.black,
-                              fontWeight: FontWeight.w900,
-                              fontSize: 16,
-                              letterSpacing: 3,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+              // Animation démonstration selfie KYC
+              _KycSelfieAnimation(userName: nameCtrl.text.trim()),
               const SizedBox(height: 16),
 
               // Étapes
@@ -1430,13 +1494,27 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           if (file != null)
             isPdf
                 ? _pdfPreview(file.path)
-                : ClipRRect(
-                    borderRadius: BorderRadius.circular(10),
-                    child: Image.file(File(file.path), height: 220, width: double.infinity, fit: BoxFit.cover),
+                : GestureDetector(
+                    onTap: () => Navigator.push(context, MaterialPageRoute(
+                      builder: (_) => Scaffold(
+                        backgroundColor: Colors.black,
+                        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: const Text('Aperçu document')),
+                        body: InteractiveViewer(minScale: 0.5, maxScale: 5.0,
+                          child: Center(child: Image.file(File(file.path), fit: BoxFit.contain))),
+                      ),
+                    )),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: Stack(children: [
+                        Image.file(File(file.path), height: 280, width: double.infinity, fit: BoxFit.cover),
+                        const Positioned(right: 8, bottom: 8,
+                          child: Icon(Icons.zoom_in_rounded, color: Colors.white, size: 22, shadows: [Shadow(blurRadius: 4)])),
+                      ]),
+                    ),
                   )
           else
             Container(
-              height: 220, width: double.infinity,
+              height: 280, width: double.infinity,
               decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.04), borderRadius: BorderRadius.circular(10)),
               child: const Icon(Icons.badge_outlined, size: 48, color: AppColors.textSoft),
             ),
@@ -1583,6 +1661,286 @@ class _KycCameraCaptureScreenState extends State<_KycCameraCaptureScreen> {
           );
         },
       ),
+    );
+  }
+}
+
+// ── Animation démonstration KYC selfie ────────────────────────────────────────
+
+class _KycSelfieAnimation extends StatefulWidget {
+  final String userName;
+  const _KycSelfieAnimation({required this.userName});
+
+  @override
+  State<_KycSelfieAnimation> createState() => _KycSelfieAnimationState();
+}
+
+class _KycSelfieAnimationState extends State<_KycSelfieAnimation>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: const Duration(seconds: 5))
+      ..repeat();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.userName.isNotEmpty ? widget.userName.toUpperCase() : 'VOTRE NOM';
+    return Container(
+      width: double.infinity,
+      height: 160,
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.4),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (_, __) {
+          final t = _ctrl.value;
+          // Phase 0.0-0.3 : écriture du nom
+          // Phase 0.3-0.6 : écriture de MBONGO
+          // Phase 0.6-0.85 : affichage complet avec visage
+          // Phase 0.85-1.0 : flash photo
+          final bool writingName = t < 0.3;
+          final bool writingMbongo = t >= 0.3 && t < 0.6;
+          final bool holding = t >= 0.6 && t < 0.85;
+          final bool flash = t >= 0.85;
+
+          final nameProgress = writingName ? t / 0.3 : 1.0;
+          final mbongoProgress = writingMbongo ? (t - 0.3) / 0.3 : (t >= 0.6 ? 1.0 : 0.0);
+
+          final nameVisible = (name.length * nameProgress).round();
+          final mbongoFull = 'MBONGO';
+          final mbongoVisible = (mbongoFull.length * mbongoProgress).round();
+
+          return Stack(
+            children: [
+              // Fond avec flash
+              Positioned.fill(child: Container(
+                color: flash ? Colors.white.withValues(alpha: (t - 0.85) / 0.15 * 0.6) : Colors.transparent,
+              )),
+              // Visage simplifié (cercle + ligne)
+              if (holding || flash)
+                Positioned(
+                  left: 20, top: 20,
+                  child: Column(mainAxisSize: MainAxisSize.min, children: [
+                    Container(
+                      width: 48, height: 48,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: AppColors.cyan, width: 2),
+                        color: Colors.white.withValues(alpha: 0.1),
+                      ),
+                      child: const Icon(Icons.face_rounded, color: Colors.white70, size: 30),
+                    ),
+                    Container(width: 2, height: 20, color: Colors.white38),
+                    Container(
+                      width: 60, height: 30,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(color: Colors.white30),
+                      ),
+                    ),
+                  ]),
+                ),
+              // Feuille blanche centrée
+              Center(
+                child: Container(
+                  width: 130,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(6),
+                    boxShadow: const [BoxShadow(color: Colors.black26, blurRadius: 8)],
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Nom écrit progressivement
+                      Row(children: [
+                        Text(
+                          name.substring(0, nameVisible),
+                          style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w700, fontSize: 10),
+                        ),
+                        if (writingName)
+                          Container(width: 1.5, height: 12, color: Colors.black87),
+                      ]),
+                      const SizedBox(height: 4),
+                      // MBONGO écrit progressivement
+                      Row(children: [
+                        Text(
+                          mbongoFull.substring(0, mbongoVisible),
+                          style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 15, letterSpacing: 2),
+                        ),
+                        if (writingMbongo)
+                          Container(width: 1.5, height: 14, color: Colors.black),
+                      ]),
+                    ],
+                  ),
+                ),
+              ),
+              // Icône caméra (phase holding)
+              if (holding)
+                const Positioned(
+                  right: 14, bottom: 14,
+                  child: Icon(Icons.camera_alt_rounded, color: AppColors.cyan, size: 22, shadows: [Shadow(blurRadius: 4, color: Colors.black)]),
+                ),
+              // Label phase
+              Positioned(
+                left: 0, right: 0, bottom: 6,
+                child: Text(
+                  writingName ? '✍ Écrivez votre nom...'
+                      : writingMbongo ? '✍ Écrivez MBONGO...'
+                      : holding ? '📱 Tenez la feuille face à la caméra'
+                      : '📸 Photo capturée !',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.white70, fontSize: 11, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+// ── Modèle de refus KYC ───────────────────────────────────────────────────────
+
+class _KycRejection {
+  final String code;
+  final String title;
+  final String detail;
+  const _KycRejection({required this.code, required this.title, required this.detail});
+}
+
+// ── Sheet de refus de capture KYC ────────────────────────────────────────────
+
+class _KycCaptureRejectionSheet extends StatelessWidget {
+  final _KycRejection rejection;
+  final int attempt;
+  final bool isSelfie;
+  const _KycCaptureRejectionSheet({
+    required this.rejection,
+    required this.attempt,
+    required this.isSelfie,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    // Après 2 échecs, on ajoute une explication plus détaillée avec exemple réel
+    final bool showExtended = attempt >= 2;
+
+    return Container(
+      margin: const EdgeInsets.all(12),
+      padding: const EdgeInsets.fromLTRB(22, 22, 22, 30),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1A1A1A),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: AppColors.red.withValues(alpha: 0.4)),
+      ),
+      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // En-tête
+        Row(children: [
+          Container(
+            width: 38, height: 38,
+            decoration: BoxDecoration(color: AppColors.red.withValues(alpha: 0.15), borderRadius: BorderRadius.circular(10)),
+            child: const Icon(Icons.camera_alt_rounded, color: AppColors.red, size: 20),
+          ),
+          const SizedBox(width: 10),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(rejection.title, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 15)),
+            Text('Tentative $attempt — Photo refusée automatiquement',
+                style: TextStyle(color: AppColors.red.withValues(alpha: 0.8), fontSize: 11)),
+          ])),
+        ]),
+        const SizedBox(height: 14),
+
+        // Détail du problème
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            color: AppColors.red.withValues(alpha: 0.07),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: AppColors.red.withValues(alpha: 0.25)),
+          ),
+          child: Text(rejection.detail, style: const TextStyle(color: Colors.white70, fontSize: 13, height: 1.6)),
+        ),
+        const SizedBox(height: 14),
+
+        // Explication étendue après 2+ échecs
+        if (showExtended) ...[
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.gold.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: AppColors.gold.withValues(alpha: 0.3)),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Row(children: [
+                Icon(Icons.lightbulb_rounded, color: AppColors.gold, size: 16),
+                SizedBox(width: 6),
+                Text('Exemple correct :', style: TextStyle(color: AppColors.gold, fontWeight: FontWeight.w900, fontSize: 13)),
+              ]),
+              const SizedBox(height: 10),
+              if (isSelfie) ...[
+                // Exemple de feuille avec nom réel
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8)),
+                  child: const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('Flory BOKAKO', style: TextStyle(color: Colors.black87, fontWeight: FontWeight.w700, fontSize: 13)),
+                    SizedBox(height: 4),
+                    Text('MBONGO', style: TextStyle(color: Colors.black, fontWeight: FontWeight.w900, fontSize: 18, letterSpacing: 3)),
+                  ]),
+                ),
+                const SizedBox(height: 8),
+                const Text('Tenez cette feuille devant votre visage — les deux doivent être visibles.',
+                    style: TextStyle(color: Colors.white60, fontSize: 12, height: 1.5)),
+              ] else ...[
+                const Text(
+                  '• Document posé à plat sur une table\n'
+                  '• Les 4 coins entièrement visibles\n'
+                  '• Lumière directe, pas de reflet\n'
+                  '• Photo à moins de 40 cm',
+                  style: TextStyle(color: Colors.white70, fontSize: 12, height: 1.6),
+                ),
+              ],
+            ]),
+          ),
+          const SizedBox(height: 14),
+        ] else ...[
+          Text(
+            isSelfie
+                ? 'Assurez-vous : visage + feuille (nom + MBONGO) entièrement visibles, bonne lumière.'
+                : 'Conseil : document bien cadré, texte lisible, 4 coins visibles.',
+            style: TextStyle(color: AppColors.gold.withValues(alpha: 0.85), fontSize: 12, fontStyle: FontStyle.italic),
+          ),
+          const SizedBox(height: 14),
+        ],
+
+        SizedBox(width: double.infinity, child: ElevatedButton(
+          onPressed: () => Navigator.pop(context),
+          style: ElevatedButton.styleFrom(backgroundColor: AppColors.red, foregroundColor: Colors.white),
+          child: Text(attempt >= 3 ? 'Réessayer (tentative ${attempt + 1})' : 'Réessayer',
+              style: const TextStyle(fontWeight: FontWeight.w900)),
+        )),
+      ]),
     );
   }
 }

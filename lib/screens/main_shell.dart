@@ -210,12 +210,9 @@ class _MainShellState extends ConsumerState<MainShell> {
             child: Column(
               children: [
                 Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 220),
-                    child: KeyedSubtree(
-                      key: ValueKey('$_roleMode-$currentIndex'),
-                      child: pages[currentIndex],
-                    ),
+                  child: IndexedStack(
+                    index: currentIndex,
+                    children: pages,
                   ),
                 ),
               ],

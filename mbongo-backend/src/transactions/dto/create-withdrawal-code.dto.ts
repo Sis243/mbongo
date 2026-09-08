@@ -9,6 +9,14 @@ export class CreateWithdrawalCodeDto {
   @IsString()
   @IsIn(['CDF', 'USD'])
   currency?: string;
+
+  @IsOptional()
+  @IsString()
+  recipientPhone?: string;
+
+  @IsOptional()
+  @IsString()
+  note?: string;
 }
 
 export class RedeemWithdrawalCodeDto {

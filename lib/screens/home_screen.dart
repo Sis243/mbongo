@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shimmer/shimmer.dart';
 
+import '../core/api/dio_client.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/mbongo_theme.dart';
 import '../features/auth/presentation/auth_notifier.dart';
@@ -30,10 +31,12 @@ import 'withdraw/withdraw_screen.dart';
 import 'bill_pay/bill_pay_screen.dart';
 import 'profile/share_profile_screen.dart';
 import 'qr/qr_scan_router.dart';
-import 'withdrawal_code/withdrawal_code_screen.dart';
 import 'savings/savings_screen.dart';
 import 'referral/referral_screen.dart';
+import 'tontine/tontine_screen.dart';
+import 'analytics/analytics_screen.dart';
 import '../services/kyc_guard_service.dart';
+import 'profile/kyc_status_screen.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -41,6 +44,24 @@ class HomeScreen extends ConsumerStatefulWidget {
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
+
+final _usdRateProvider = FutureProvider<double?>((ref) async {
+  try {
+    final client = ref.read(dioClientProvider);
+    final resp = await client.get('/merchant/currencies');
+    final list = resp['data'];
+    if (list is! List) return null;
+    final usd = (list).firstWhere(
+      (c) => (c['code'] ?? '').toString().toUpperCase() == 'USD' && c['isEnabled'] == true,
+      orElse: () => null,
+    );
+    if (usd == null) return null;
+    final rate = ((usd['rate'] ?? 0) as num).toDouble();
+    return rate > 0 ? rate : null;
+  } catch (_) {
+    return null;
+  }
+});
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
@@ -62,6 +83,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget build(BuildContext context) {
     final walletAsync = ref.watch(walletProvider);
     final currentUser = ref.watch(authProvider).valueOrNull;
+    final usdRate = ref.watch(_usdRateProvider).valueOrNull;
 
     final services = <ServiceItem>[
       ServiceItem(title: 'Envoyer', icon: Icons.send_rounded),
@@ -69,7 +91,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ServiceItem(title: 'Changer', icon: Icons.currency_exchange_rounded),
       ServiceItem(title: 'International', icon: Icons.public_rounded, isSoon: true),
       ServiceItem(title: 'Retirer', icon: Icons.download_rounded, isNew: true),
-      ServiceItem(title: 'Code retrait', icon: Icons.qr_code_rounded, isNew: true),
       ServiceItem(title: 'Mes cartes', icon: Icons.credit_card_rounded),
       ServiceItem(title: 'Unites', icon: Icons.phone_android_rounded),
       ServiceItem(title: 'Abonnement TV', icon: Icons.tv_rounded),
@@ -81,6 +102,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ServiceItem(title: 'Mon QR', icon: Icons.qr_code_rounded),
       ServiceItem(title: 'Épargne', icon: Icons.savings_rounded, isNew: true),
       ServiceItem(title: 'Parrainage', icon: Icons.group_add_rounded),
+      ServiceItem(title: 'Tontine', icon: Icons.handshake_rounded, isNew: true),
+      ServiceItem(title: 'Analytics', icon: Icons.bar_chart_rounded, isNew: true),
     ];
 
     final wallet = walletAsync.valueOrNull;
@@ -126,6 +149,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         _buildBalanceCard(
                           balance: balance,
                           currency: currency,
+                          usdRate: usdRate,
                           transactionCount: txs.length,
                           incoming: incoming,
                           outgoing: outgoing,
@@ -303,6 +327,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget _buildBalanceCard({
     required double balance,
     required String currency,
+    double? usdRate,
     required int transactionCount,
     required double incoming,
     required double outgoing,
@@ -360,6 +385,28 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               fontWeight: FontWeight.w900,
             ),
           ),
+          if (currency == 'CDF' && usdRate != null && usdRate > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              '≈ \$ ${_money(balance / usdRate)}',
+              style: const TextStyle(
+                color: AppColors.textSoft,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
+          if (currency == 'USD' && usdRate != null && usdRate > 0) ...[
+            const SizedBox(height: 2),
+            Text(
+              '≈ CDF ${_money(balance * usdRate)}',
+              style: const TextStyle(
+                color: AppColors.textSoft,
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ],
           const SizedBox(height: 8),
           Row(
             children: [
@@ -707,7 +754,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (title.contains('Changer')) return AppColors.gold;
     if (title.contains('International')) return AppColors.blueSoft;
     if (title.contains('Retirer')) return AppColors.orange;
-    if (title.contains('Code retrait')) return const Color(0xFF7C4DFF);
     if (title.contains('cartes')) return palette.accentStrong;
     if (title.contains('Unites')) return AppColors.orange;
     if (title.contains('TV')) return AppColors.gold;
@@ -717,6 +763,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (title.contains('Payer')) return AppColors.green;
     if (title.contains('Épargne')) return const Color(0xFF00C853);
     if (title.contains('Parrainage')) return AppColors.gold;
+    if (title.contains('Tontine')) return const Color(0xFFF59E0B);
+    if (title.contains('Analytics')) return const Color(0xFF6366F1);
     return palette.accent;
   }
 
@@ -725,7 +773,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (title.contains('Demander')) return const RequestMoneyScreen();
     if (title.contains('Changer')) return const ExchangeMoneyScreen();
     if (title.contains('International')) return const TransferInternationalScreen();
-    if (title.contains('Code retrait')) return const WithdrawalCodeScreen();
     if (title.contains('Retirer')) return const WithdrawScreen();
     if (title.contains('cartes')) return const VirtualCardsScreen();
     if (title.contains('Unites')) return const BuyAirtimeScreen();
@@ -738,7 +785,45 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (title.contains('Mon QR')) return const ShareProfileScreen();
     if (title.contains('Épargne')) return const SavingsScreen();
     if (title.contains('Parrainage')) return const ReferralScreen();
+    if (title.contains('Tontine')) return const TontineScreen();
+    if (title.contains('Analytics')) return const AnalyticsScreen();
     return null;
+  }
+
+  void _showKycBlock(String message) {
+    final palette = MbongoThemeController.current;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (_) => Container(
+        margin: const EdgeInsets.all(12),
+        padding: const EdgeInsets.all(22),
+        decoration: BoxDecoration(
+          color: palette.panel,
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: AppColors.gold.withValues(alpha: 0.36)),
+        ),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Row(children: [
+            Icon(Icons.lock_rounded, color: AppColors.gold),
+            SizedBox(width: 10),
+            Expanded(child: Text('Opération bloquée', style: TextStyle(color: AppColors.text, fontSize: 17, fontWeight: FontWeight.w900))),
+          ]),
+          const SizedBox(height: 12),
+          Text(message, style: const TextStyle(color: AppColors.textSoft, fontSize: 14, height: 1.4)),
+          const SizedBox(height: 18),
+          SizedBox(width: double.infinity, child: ElevatedButton(
+            onPressed: () {
+              Navigator.pop(context);
+              Navigator.push(context, MaterialPageRoute(builder: (_) => const KycStatusScreen()));
+            },
+            child: const Text('Voir mon dossier KYC'),
+          )),
+          const SizedBox(height: 8),
+          SizedBox(width: double.infinity, child: TextButton(onPressed: () => Navigator.pop(context), child: const Text('Fermer'))),
+        ]),
+      ),
+    );
   }
 
   Future<void> _onServiceTap(String title) async {
@@ -761,19 +846,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final screen = _screenForService(title);
     if (screen == null) return;
 
-    const infoScreens = ['Taux', 'Mon QR'];
+    const infoScreens = ['Taux', 'Mon QR', 'Analytics'];
     final needsKyc = !infoScreens.any((s) => title.contains(s));
 
     if (needsKyc) {
       final access = await KycGuardService.sensitiveOperationAccess();
       if (!access.allowed) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(access.message),
-          backgroundColor: const Color(0xFFC44040),
-          behavior: SnackBarBehavior.floating,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        ));
+        _showKycBlock(access.message);
         return;
       }
     }

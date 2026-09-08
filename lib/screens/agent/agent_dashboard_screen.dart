@@ -156,18 +156,25 @@ class AgentDashboardScreen extends ConsumerWidget {
   }
 }
 
-class _CommissionBanner extends StatelessWidget {
+class _CommissionBanner extends StatefulWidget {
   final Map<String, dynamic> agent;
   const _CommissionBanner({required this.agent});
 
   @override
+  State<_CommissionBanner> createState() => _CommissionBannerState();
+}
+
+class _CommissionBannerState extends State<_CommissionBanner> {
+  bool _hidden = false;
+
+  @override
   Widget build(BuildContext context) {
     final fmt = NumberFormat('#,##0', 'fr_FR');
-    final balance = (agent['commissionBalance'] as num?)?.toDouble() ?? 0;
-    final balanceUSD = (agent['commissionBalanceUSD'] as num?)?.toDouble();
-    final code = agent['agentCode']?.toString() ?? '';
-    final cashIn = (agent['dailyCashInLimit'] as num?)?.toDouble() ?? 0;
-    final cashOut = (agent['dailyCashOutLimit'] as num?)?.toDouble() ?? 0;
+    final balance = (widget.agent['commissionBalance'] as num?)?.toDouble() ?? 0;
+    final balanceUSD = (widget.agent['commissionBalanceUSD'] as num?)?.toDouble();
+    final code = widget.agent['agentCode']?.toString() ?? '';
+    final cashIn = (widget.agent['dailyCashInLimit'] as num?)?.toDouble() ?? 0;
+    final cashOut = (widget.agent['dailyCashOutLimit'] as num?)?.toDouble() ?? 0;
 
     return Column(
       children: [
@@ -188,10 +195,13 @@ class _CommissionBanner extends StatelessWidget {
                   children: [
                     const Text('Commissions disponibles',
                         style: TextStyle(color: AppColors.textSoft, fontSize: 11, fontWeight: FontWeight.w700)),
-                    Text('${fmt.format(balance)} CDF',
-                        style: const TextStyle(
-                            color: AppColors.orange, fontSize: 20, fontWeight: FontWeight.w900)),
-                    if (balanceUSD != null)
+                    _hidden
+                        ? const Text('••••••',
+                            style: TextStyle(color: AppColors.orange, fontSize: 20, fontWeight: FontWeight.w900))
+                        : Text('${fmt.format(balance)} CDF',
+                            style: const TextStyle(
+                                color: AppColors.orange, fontSize: 20, fontWeight: FontWeight.w900)),
+                    if (balanceUSD != null && !_hidden)
                       Text('≈ \$${balanceUSD.toStringAsFixed(2)} USD',
                           style: TextStyle(
                               color: AppColors.orange.withValues(alpha: 0.7),
@@ -200,7 +210,19 @@ class _CommissionBanner extends StatelessWidget {
                   ],
                 ),
               ),
-              if (code.isNotEmpty)
+              GestureDetector(
+                onTap: () => setState(() => _hidden = !_hidden),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  child: Icon(
+                    _hidden ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                    color: AppColors.orange.withValues(alpha: 0.7),
+                    size: 20,
+                  ),
+                ),
+              ),
+              if (code.isNotEmpty) ...[
+                const SizedBox(width: 6),
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
@@ -211,6 +233,7 @@ class _CommissionBanner extends StatelessWidget {
                       style: const TextStyle(
                           color: AppColors.orange, fontSize: 11, fontWeight: FontWeight.w900)),
                 ),
+              ],
             ],
           ),
         ),
@@ -400,12 +423,6 @@ class _AgentInfoCard extends StatelessWidget {
           _InfoRow(label: 'Téléphone', value: agent['phone']?.toString() ?? '—'),
           _InfoRow(label: 'Zone', value: agent['zone']?.toString() ?? '—'),
           _InfoRow(label: 'Code', value: agent['agentCode']?.toString() ?? '—'),
-          _InfoRow(
-              label: 'Commission fixe',
-              value: '${agent['commissionFixe'] ?? 0} CDF'),
-          _InfoRow(
-              label: 'Commission %',
-              value: '${agent['commissionPercent'] ?? 0}%'),
           _InfoRow(
               label: 'Statut',
               value: (agent['isActive'] == true) ? 'Actif' : 'Inactif'),

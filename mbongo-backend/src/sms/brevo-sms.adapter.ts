@@ -20,7 +20,7 @@ export class BrevoSmsAdapter implements SmsAdapter {
   async send(to: string, message: string): Promise<void> {
     if (!this.apiKey) {
       this.logger.warn(`[SMS-STUB] to=${to} | "${message}"`);
-      return;
+      throw new Error('BREVO_API_KEY not configured — SMS not sent');
     }
 
     const cleaned = to.replace(/\s+/g, '').replace(/^00/, '+');

@@ -2,12 +2,15 @@ import {
   BadRequestException,
   Inject,
   Injectable,
+  Logger,
   NotFoundException,
+  Optional,
 } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { FcmService } from '../notifications/fcm.service';
 import { InboxService } from '../inbox/inbox.service';
+import { BrevoEmailService } from '../common/brevo-email.service';
 import { CreateAirtimePurchaseDto } from './dto/create-airtime-purchase.dto';
 import { CreateBillPaymentDto } from './dto/create-bill-payment.dto';
 import { CreateDepositDto } from './dto/create-deposit.dto';
@@ -34,11 +37,13 @@ const DEFAULT_FEE_RULES: Record<string, { maxAmount: number; fixedFee: number; p
 
 @Injectable()
 export class TransactionsService {
+  private readonly logger = new Logger(TransactionsService.name);
   constructor(
     private readonly prisma: PrismaService,
     private readonly fcm: FcmService,
     private readonly inbox: InboxService,
     @Inject('SMS_ADAPTER') private readonly sms: SmsAdapter,
+    @Optional() private readonly brevoEmail: BrevoEmailService,
   ) {}
 
   private async loadFeeRule(feeId: string) {
@@ -1295,6 +1300,45 @@ export class TransactionsService {
         expiresAt,
       },
     });
+
+    // Envoyer le code par SMS + email (non bloquant)
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { phone: true, email: true, name: true, fcmToken: true },
+    });
+    const amtFmt = `${record.amount.toLocaleString()} ${record.currency}`;
+    const recipientPhone = body.recipientPhone?.trim();
+    const hasRecipient = !!recipientPhone;
+
+    // SMS à l'émetteur (toujours)
+    const senderSmsText = hasRecipient
+      ? `MBONGO: Vous avez envoyé un code retrait de ${amtFmt} au ${recipientPhone}. Code: ${code}. Valide 2h.`
+      : `MBONGO: Votre code retrait est ${code}. Montant: ${amtFmt}. Valide 2h. Ne le partagez JAMAIS.`;
+    if (user?.phone) {
+      this.sms.send(user.phone, senderSmsText).catch((e: Error) => this.logger.warn(`Withdrawal code SMS (sender) failed: ${e.message}`));
+    }
+
+    // SMS au destinataire (si numéro fourni)
+    if (hasRecipient) {
+      const recipientSmsText = `MBONGO: ${user?.name ?? 'Un utilisateur'} vous envoie ${amtFmt} en especes. Code DAB: ${code}. Valide 2h. Presentez ce code dans un DAB ou agent MBONGO.`;
+      this.sms.send(recipientPhone!, recipientSmsText).catch((e: Error) => this.logger.warn(`Withdrawal code SMS (recipient) failed: ${e.message}`));
+    }
+
+    // Email à l'émetteur
+    if (user?.email && this.brevoEmail) {
+      this.brevoEmail.send({
+        to: { email: user.email, name: user.name ?? '' },
+        subject: `Code retrait MBONGO — ${amtFmt}`,
+        htmlContent: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;padding:32px"><h2 style="color:#C9A84C">Mbongo</h2><p>Bonjour ${user.name ?? 'Client'},</p><p>${hasRecipient ? `Vous avez généré un code retrait pour <strong>${recipientPhone}</strong>.` : 'Votre code retrait sans carte est :'}</p><div style="font-size:42px;font-weight:bold;letter-spacing:10px;color:#111;padding:20px;background:#f5f5f5;border-radius:8px;text-align:center">${code}</div><p>Montant : <strong>${amtFmt}</strong></p><p style="color:#c00;font-weight:bold">Ce code est valable 2 heures.</p><p style="color:#666;font-size:13px">L'équipe Mbongo</p></div>`,
+        textContent: `Code retrait MBONGO : ${code} — Montant : ${amtFmt} — Valide 2h`,
+      }).catch((e: Error) => this.logger.warn(`Withdrawal code email failed: ${e.message}`));
+    }
+    // FCM push
+    if (user?.fcmToken) {
+      this.fcm.send({ token: user.fcmToken, title: 'Code retrait généré', body: `Code ${code} — ${amtFmt} — valide 2h`, data: { type: 'WITHDRAWAL_CODE', code } }).catch(() => {});
+    }
+    // Inbox notification
+    this.inbox.push(userId, 'DEBIT', 'Code retrait généré', `Code ${code} — ${amtFmt} — valide 2h${hasRecipient ? ` → ${recipientPhone}` : ''}`, { code, amount: record.amount }).catch(() => undefined);
 
     return {
       code: record.code,

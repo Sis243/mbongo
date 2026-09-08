@@ -18,6 +18,7 @@ import '../../widgets/common/mbongo_money_particles.dart';
 import '../profile/kyc_status_screen.dart';
 import '../register_screen.dart';
 import 'withdraw_success_screen.dart';
+import '../withdrawal_code/withdrawal_code_screen.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
 import '../../widgets/common/transaction_confirm_sheet.dart';
 
@@ -132,6 +133,17 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
   Future<void> submit() async {
     if (!_kycAccess.allowed) {
       _toast(_kycAccess.message);
+      return;
+    }
+
+    // DAB = generate a cardless withdrawal code (sent via SMS + email)
+    if (modes[modeIndex] == 'DAB') {
+      final amount = double.tryParse(amountController.text.trim().replaceAll(',', '.'));
+      if (!mounted) return;
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => WithdrawalCodeScreen(initialAmount: amount)),
+      );
       return;
     }
 

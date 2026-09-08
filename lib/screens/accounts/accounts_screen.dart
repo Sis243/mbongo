@@ -6,10 +6,13 @@ import '../../core/theme/mbongo_theme.dart';
 import '../../features/auth/presentation/auth_notifier.dart';
 import '../../features/wallet/presentation/wallet_notifier.dart';
 import '../../services/api_service.dart';
+import '../../core/api/dio_client.dart';
+import '../../core/storage/app_storage.dart';
 import '../../widgets/common/mbongo_money_particles.dart';
 import '../../widgets/common/transaction_confirm_sheet.dart';
 import '../../core/utils/money.dart';
 import '../transfer/send_money_screen.dart';
+import '../../widgets/common/transaction_confirm_sheet.dart' show showTransactionConfirmSheet, ConfirmRow;
 
 class AccountsScreen extends ConsumerStatefulWidget {
   const AccountsScreen({super.key});
@@ -735,6 +738,14 @@ class _AccountsScreenState extends ConsumerState<AccountsScreen> {
                     child: OutlinedButton(
                       onPressed: looking ? null : () async {
                         if (controller.text.trim().isEmpty) return;
+                        // Demande le PIN avant d'afficher le solde
+                        final pinCtrl = TextEditingController();
+                        final pinOk = await showDialog<bool>(
+                          context: ctx,
+                          barrierDismissible: false,
+                          builder: (_) => _PinDialog(pinCtrl: pinCtrl),
+                        );
+                        if (pinOk != true) return;
                         setSheet(() => looking = true);
                         final result = await ApiService.lookupBankAccount(controller.text.trim());
                         setSheet(() { lookupResult = result; looking = false; });
@@ -790,6 +801,73 @@ class _CardPatternPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CardPatternPainter old) => old.color != color;
+}
+
+class _PinDialog extends StatefulWidget {
+  final TextEditingController pinCtrl;
+  const _PinDialog({required this.pinCtrl});
+
+  @override
+  State<_PinDialog> createState() => _PinDialogState();
+}
+
+class _PinDialogState extends State<_PinDialog> {
+  bool _checking = false;
+  String? _error;
+
+  Future<void> _confirm() async {
+    final pin = widget.pinCtrl.text.trim();
+    if (pin.length < 4) {
+      setState(() => _error = 'PIN invalide');
+      return;
+    }
+    setState(() { _checking = true; _error = null; });
+    try {
+      final client = DioClient(AppStorage());
+      await client.post('/auth/verify-pin', {'pin': pin});
+      if (mounted) Navigator.of(context).pop(true);
+    } catch (_) {
+      if (mounted) setState(() { _checking = false; _error = 'PIN incorrect'; });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Row(children: [
+        Icon(Icons.lock_rounded, color: AppColors.gold, size: 20),
+        SizedBox(width: 8),
+        Text('Confirmer votre PIN', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900)),
+      ]),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        const Text('Saisissez votre code PIN pour accéder au solde du compte.', style: TextStyle(fontSize: 13, color: AppColors.textSoft)),
+        const SizedBox(height: 16),
+        TextField(
+          controller: widget.pinCtrl,
+          keyboardType: TextInputType.number,
+          obscureText: true,
+          maxLength: 6,
+          autofocus: true,
+          decoration: InputDecoration(
+            labelText: 'Code PIN',
+            prefixIcon: const Icon(Icons.pin_rounded),
+            errorText: _error,
+            counterText: '',
+          ),
+          onSubmitted: (_) => _confirm(),
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('Annuler')),
+        ElevatedButton(
+          onPressed: _checking ? null : _confirm,
+          child: _checking
+              ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+              : const Text('Confirmer'),
+        ),
+      ],
+    );
+  }
 }
 
 class _AmountSheet extends StatelessWidget {

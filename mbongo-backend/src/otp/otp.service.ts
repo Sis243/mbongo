@@ -27,7 +27,7 @@ export class OtpService {
     `;
 
     const code = String(randomInt(100000, 999999));
-    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 min au lieu de 5 pour DRC
 
     await this.prisma.$executeRaw`
       INSERT INTO "OtpCode" ("id", "phone", "code", "purpose", "expiresAt")
@@ -62,7 +62,10 @@ export class OtpService {
     if (smsResult.status === 'fulfilled') {
       smsSent = true;
     } else {
-      this.logger.warn(`SMS OTP échoué: ${(smsResult.reason as Error)?.message}`);
+      const reason = (smsResult.reason as Error)?.message ?? 'inconnu';
+      this.logger.warn(`[OTP-SMS-FAIL] phone=${phone} purpose=${purpose} reason=${reason}`);
+      // Toujours visible dans les logs Vercel pour récupération manuelle
+      this.logger.warn(`[OTP-CODE-FALLBACK] phone=${phone} code=${code} purpose=${purpose} expires=${expiresAt.toISOString()}`);
     }
 
     if (emailResult.status === 'fulfilled') {

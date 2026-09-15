@@ -1,13 +1,22 @@
-import { IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { IsIn, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
 export class CreateDepositDto {
   @IsOptional()
   @IsString()
   userId?: string;
 
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  mobileMoneyPhone?: string;
+
   @IsNumber()
   @Min(0.01)
   amount: number;
+
+  @IsOptional()
+  @IsIn(['CDF', 'USD'])
+  currency?: 'CDF' | 'USD';
 
   @IsOptional()
   @IsString()

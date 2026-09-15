@@ -43,6 +43,11 @@ export class TontineController {
     return this.tontineService.contribute(id, user.userId);
   }
 
+  @Post(':id/check-overdue')
+  checkOverdue(@Param('id') id: string) {
+    return this.tontineService.checkOverdueRounds(id);
+  }
+
   @Delete(':id')
   cancel(@Param('id') id: string, @CurrentUser() user: JwtRequestUser) {
     return this.tontineService.cancel(id, user.userId);

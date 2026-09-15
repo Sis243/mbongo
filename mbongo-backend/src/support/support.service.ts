@@ -1,6 +1,7 @@
-import { Injectable, NotFoundException, ForbiddenException } from '@nestjs/common';
+import { Injectable, NotFoundException, ForbiddenException, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { InboxService } from '../inbox/inbox.service';
+import { FcmService } from '../notifications/fcm.service';
 
 const TICKET_PAGE_SIZE = 20;
 const MSG_PAGE_SIZE = 50;
@@ -10,6 +11,7 @@ export class SupportService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly inbox: InboxService,
+    @Optional() private readonly fcm: FcmService,
   ) {}
 
   // ── Utilisateur ───────────────────────────────────────────────────────────
@@ -134,17 +136,17 @@ export class SupportService {
       }),
     ]);
 
-    // Notification inbox pour l'utilisateur
+    // Notification inbox + FCM push pour l'utilisateur
     if (ticket.user) {
+      const body = `${adminName} a répondu à votre ticket : "${ticket.subject}"`;
       this.inbox
-        .push(
-          ticket.user.id,
-          'SYSTEM',
-          'Réponse support',
-          `${adminName} a répondu à votre ticket : "${ticket.subject}"`,
-          { ticketId, type: 'SUPPORT_REPLY' },
-        )
+        .push(ticket.user.id, 'SYSTEM', 'Réponse support', body, { ticketId, type: 'SUPPORT_REPLY' })
         .catch(() => undefined);
+      if (this.fcm && ticket.user.fcmToken) {
+        this.fcm
+          .send({ token: ticket.user.fcmToken, title: 'Réponse support', body, data: { type: 'SUPPORT_REPLY', ticketId } })
+          .catch(() => undefined);
+      }
     }
 
     return msg;

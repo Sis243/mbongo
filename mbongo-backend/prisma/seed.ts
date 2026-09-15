@@ -417,6 +417,65 @@ async function main() {
     }
   }
 
+  // ── FAQ ──────────────────────────────────────────────────────────────────────
+  const faqData = [
+    {
+      slug: 'compte-inscription', name: 'Compte & Inscription', order: 1,
+      items: [
+        { question: 'Comment créer un compte MBONGO ?', answer: 'Téléchargez l\'application MBONGO, appuyez sur "S\'inscrire", entrez votre numéro de téléphone et créez votre PIN à 4 chiffres. Votre compte est actif immédiatement.', order: 1 },
+        { question: 'Comment réinitialiser mon PIN ?', answer: 'Sur l\'écran de connexion, appuyez sur "PIN oublié ?". Vous recevrez un code par SMS ou email pour créer un nouveau PIN.', order: 2 },
+        { question: 'Qu\'est-ce que le KYC ?', answer: 'Le KYC (Know Your Customer) est une vérification d\'identité obligatoire. Vous devez photographier votre pièce d\'identité recto/verso et prendre un selfie. Cela sécurise votre compte et débloque toutes les fonctionnalités.', order: 3 },
+      ],
+    },
+    {
+      slug: 'wallet-transactions', name: 'Wallet & Transactions', order: 2,
+      items: [
+        { question: 'Comment envoyer de l\'argent ?', answer: 'Depuis l\'accueil, appuyez sur "Envoyer", entrez le numéro de téléphone du destinataire, le montant, confirmez avec votre PIN. Le transfert est instantané.', order: 1 },
+        { question: 'Quels sont les frais de transfert ?', answer: 'Les transferts entre wallets MBONGO coûtent 500 FC + 0,5 % du montant. Les retraits sont à 500 FC + 1 %. Les paiements marchands sont sans frais supplémentaires.', order: 2 },
+        { question: 'Comment retirer mon argent ?', answer: 'Vous pouvez retirer via un agent MBONGO agréé, ou générer un code retrait sans carte (valable 2h) depuis l\'application. Présentez le code à l\'agent.', order: 3 },
+        { question: 'Comment faire un échange USD/CDF ?', answer: 'Depuis le menu Échange, choisissez la direction (CDF → USD ou USD → CDF), entrez le montant. Le taux affiché est appliqué immédiatement. Confirmez avec votre PIN.', order: 4 },
+      ],
+    },
+    {
+      slug: 'securite', name: 'Sécurité', order: 3,
+      items: [
+        { question: 'Mon argent est-il sécurisé ?', answer: 'Oui. Toutes les transactions sont chiffrées. Votre PIN est hashé et jamais stocké en clair. Votre solde est masqué par défaut et nécessite votre PIN pour être visible.', order: 1 },
+        { question: 'Que faire si je perds mon téléphone ?', answer: 'Contactez immédiatement le support MBONGO. Votre compte est lié à votre numéro de téléphone et protégé par PIN — personne ne peut accéder à votre argent sans le PIN.', order: 2 },
+      ],
+    },
+    {
+      slug: 'services', name: 'Services', order: 4,
+      items: [
+        { question: 'Puis-je acheter du crédit téléphonique ?', answer: 'Oui, depuis Services → Airtime. Entrez le numéro à recharger et le montant. Compatible avec tous les opérateurs DRC (Airtel, Orange, Vodacom, Africell).', order: 1 },
+        { question: 'Comment devenir agent MBONGO ?', answer: 'Contactez le support MBONGO avec vos informations et votre localisation. Après vérification, vous recevrez vos accès agent pour effectuer des Cash-In et Cash-Out pour vos clients.', order: 2 },
+        { question: 'Comment déposer de l\'argent via Mobile Money ?', answer: 'Depuis Wallet → Approvisionner → Mobile Money, entrez votre numéro Orange, Airtel ou Vodacom/M-Pesa. Vous recevrez une demande USSD sur votre téléphone à confirmer. Le dépôt est crédité dès confirmation.', order: 3 },
+      ],
+    },
+  ];
+
+  for (const cat of faqData) {
+    const category = await prisma.faqCategory.upsert({
+      where: { slug: cat.slug },
+      update: { name: cat.name, order: cat.order },
+      create: { slug: cat.slug, name: cat.name, order: cat.order },
+    });
+    for (const item of cat.items) {
+      const existing = await prisma.faqItem.findFirst({
+        where: { categoryId: category.id, question: item.question },
+      });
+      if (!existing) {
+        await prisma.faqItem.create({
+          data: { categoryId: category.id, ...item, isPublished: true },
+        });
+      } else {
+        await prisma.faqItem.update({
+          where: { id: existing.id },
+          data: { answer: item.answer, order: item.order },
+        });
+      }
+    }
+  }
+
   console.log('Seed Mbongo terminé avec succès.');
 }
 

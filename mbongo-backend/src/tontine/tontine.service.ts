@@ -202,6 +202,26 @@ export class TontineService {
     return { ok: true, paid: tontine.amount, roundComplete: allPaid };
   }
 
+  async checkOverdueRounds(tontineId: string) {
+    const tontine = await this.prisma.tontine.findUnique({ where: { id: tontineId } });
+    if (!tontine) throw new NotFoundException('Tontine introuvable');
+    if (tontine.status !== 'ACTIVE') return { checked: true, overdue: 0 };
+
+    const now = new Date();
+    const overdueRounds = await this.prisma.tontineRound.findMany({
+      where: { tontineId, status: 'ACTIVE', dueDate: { lt: now } },
+    });
+
+    if (overdueRounds.length === 0) return { checked: true, overdue: 0 };
+
+    await this.prisma.tontineRound.updateMany({
+      where: { id: { in: overdueRounds.map((r) => r.id) } },
+      data: { status: 'OVERDUE' },
+    });
+
+    return { checked: true, overdue: overdueRounds.length };
+  }
+
   async cancel(tontineId: string, userId: string) {
     const tontine = await this.prisma.tontine.findUnique({ where: { id: tontineId } });
     if (!tontine) throw new NotFoundException('Tontine introuvable');

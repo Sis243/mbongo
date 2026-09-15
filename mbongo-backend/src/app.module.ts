@@ -27,6 +27,8 @@ import { SupportModule } from './support/support.module';
 import { BankModule } from './bank/bank.module';
 import { SavingsGoalsModule } from './savings-goals/savings-goals.module';
 import { TontineModule } from './tontine/tontine.module';
+import { PaymentLinksModule } from './payment-links/payment-links.module';
+import { CinetpayModule } from './cinetpay/cinetpay.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { ExchangeModule } from './exchange/exchange.module';
 
@@ -58,6 +60,8 @@ import { ExchangeModule } from './exchange/exchange.module';
     BankModule,
     SavingsGoalsModule,
     TontineModule,
+    PaymentLinksModule,
+    CinetpayModule,
     AnalyticsModule,
     ExchangeModule,
   ],

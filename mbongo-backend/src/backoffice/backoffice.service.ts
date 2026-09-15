@@ -496,6 +496,40 @@ export class BackofficeService {
     });
   }
 
+  async resetUserPin(userId: string, admin: AdminJwtPayload) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, name: true, phone: true },
+    });
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+
+    const tempPin = Math.floor(1000 + Math.random() * 9000).toString();
+    const pinHash = await bcrypt.hash(tempPin, 10);
+
+    await this.prisma.user.update({ where: { id: userId }, data: { pinHash } });
+
+    await this.prisma.auditLog.create({
+      data: {
+        action: 'USER_PIN_RESET',
+        entityType: 'User',
+        entityId: userId,
+        actorUserId: admin.sub,
+        metadata: JSON.stringify({ userId, name: user.name }),
+      },
+    });
+
+    return { tempPin, message: `PIN de ${user.name} réinitialisé. Communiquez le code temporaire à l'utilisateur.` };
+  }
+
+  async getUserTransactions(userId: string) {
+    const txs = await this.prisma.transaction.findMany({
+      where: { OR: [{ senderId: userId }, { receiverId: userId }] },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    });
+    return txs;
+  }
+
   async forceApproveKyc(
     userId: string,
     body: { userType?: 'CLIENT' | 'AGENT' | 'MERCHANT'; documentType?: string },

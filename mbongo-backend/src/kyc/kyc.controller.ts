@@ -1,4 +1,5 @@
 ﻿import {
+  BadRequestException,
   Body,
   Controller,
   Get,
@@ -12,7 +13,7 @@ import { FileFieldsInterceptor } from '@nestjs/platform-express';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { JwtRequestUser } from '../auth/auth.types';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { SubmitKycDto } from './dto/submit-kyc.dto';
+import { KYC_DOCUMENT_TYPES, SubmitKycDto } from './dto/submit-kyc.dto';
 import { KycService } from './kyc.service';
 import type { KycUploadedFile } from './kyc-file.types';
 
@@ -53,7 +54,7 @@ export class KycController {
   )
   submitMineUpload(
     @CurrentUser() user: JwtRequestUser,
-    @Body('documentType') documentType: string,
+    @Body('documentType') documentType: string = '',
     @UploadedFiles()
     files: {
       front?: KycUploadedFile[];
@@ -61,6 +62,9 @@ export class KycController {
       selfie?: KycUploadedFile[];
     },
   ) {
+    if (!KYC_DOCUMENT_TYPES.includes(documentType as (typeof KYC_DOCUMENT_TYPES)[number])) {
+      throw new BadRequestException(`Type de document invalide. Valeurs acceptées : ${KYC_DOCUMENT_TYPES.join(', ')}`);
+    }
     return this.kycService.submitUpload(user.userId, documentType, {
       front: files.front?.[0],
       back: files.back?.[0],

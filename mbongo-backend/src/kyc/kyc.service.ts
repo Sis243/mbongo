@@ -1,14 +1,25 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { KycDocumentSide } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { FcmService } from '../notifications/fcm.service';
+import { InboxService } from '../inbox/inbox.service';
+import { BrevoEmailService } from '../common/brevo-email.service';
 import { SubmitKycDto } from './dto/submit-kyc.dto';
 import type { KycUploadedFile } from './kyc-file.types';
+import type { SmsAdapter } from '../sms/sms-adapter.interface';
 
 @Injectable()
 export class KycService {
   private readonly logger = new Logger(KycService.name);
+  private readonly autoApprove = process.env.KYC_AUTO_APPROVE === 'true';
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly fcm: FcmService,
+    private readonly inbox: InboxService,
+    @Optional() private readonly brevoEmail: BrevoEmailService,
+    @Optional() @Inject('SMS_ADAPTER') private readonly sms: SmsAdapter,
+  ) {}
 
   private readonly maxFileSize = 5 * 1024 * 1024;
   private readonly allowedMimeTypes = new Set([
@@ -39,7 +50,7 @@ export class KycService {
       throw new BadRequestException('Au moins un document KYC est obligatoire');
     }
 
-    return this.prisma.$transaction(async (tx) => {
+    const result = await this.prisma.$transaction(async (tx) => {
       const submission = await tx.kycSubmission.create({
         data: {
           userId,
@@ -70,6 +81,13 @@ export class KycService {
 
       return submission;
     });
+
+    // Notifs + auto-approve en non-bloquant
+    this._postSubmit(userId, result.id).catch((e) =>
+      this.logger.error('KYC post-submit error', e),
+    );
+
+    return result;
   }
 
   async submitUpload(
@@ -106,7 +124,7 @@ export class KycService {
 
     const storageBackend = process.env.FIREBASE_SERVICE_ACCOUNT ? 'firebase' : 'base64';
 
-    return this.prisma.$transaction(async (tx) => {
+    const uploadResult = await this.prisma.$transaction(async (tx) => {
       const submission = await tx.kycSubmission.create({
         data: {
           userId,
@@ -138,6 +156,13 @@ export class KycService {
 
       return submission;
     });
+
+    // Notifs + auto-approve en non-bloquant
+    this._postSubmit(userId, uploadResult.id).catch((e) =>
+      this.logger.error('KYC post-submit error', e),
+    );
+
+    return uploadResult;
   }
 
   private documentInput(side: KycDocumentSide, fileUrl?: string) {
@@ -236,6 +261,65 @@ export class KycService {
     } catch (e) {
       this.logger.error('Firebase Storage upload KYC echoue, fallback base64', e);
       return null;
+    }
+  }
+
+  // ── Post-soumission : notifs admin + auto-approve ────────────────────────────
+
+  private async _postSubmit(userId: string, submissionId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
+      select: { name: true, phone: true, email: true, fcmToken: true },
+    });
+    if (!user) return;
+
+    // Notif FCM à l'utilisateur : dossier reçu
+    if (user.fcmToken) {
+      this.fcm.send({
+        token: user.fcmToken,
+        title: 'Dossier KYC reçu',
+        body: 'Votre dossier est en cours de vérification. Résultat sous 24h.',
+        data: { type: 'KYC_SUBMITTED', submissionId },
+      }).catch(() => {});
+    }
+    this.inbox.push(userId, 'SYSTEM', 'KYC soumis', 'Votre dossier est en cours de vérification.', { submissionId }).catch(() => {});
+
+    // Email admin quand KYC_AUTO_APPROVE est désactivé
+    if (!this.autoApprove && this.brevoEmail) {
+      const adminEmail = process.env.ADMIN_REVIEW_EMAIL;
+      if (adminEmail) {
+        this.brevoEmail.send({
+          to: { email: adminEmail, name: 'Admin Mbongo' },
+          subject: `[MBONGO] KYC à réviser — ${user.name} (${user.phone})`,
+          htmlContent: `<p>Un nouveau dossier KYC a été soumis.</p><ul><li>Nom : ${user.name}</li><li>Téléphone : ${user.phone}</li><li>ID soumission : ${submissionId}</li></ul><p><a href="https://mbongo-admin.vercel.app/kyc">Réviser dans le backoffice</a></p>`,
+        }).catch(() => {});
+      }
+    }
+
+    if (!this.autoApprove) return;
+
+    // Auto-approve immédiat si KYC_AUTO_APPROVE=true
+    this.logger.log(`[KYC-AUTO-APPROVE] Approbation automatique pour ${userId} / ${submissionId}`);
+    await this.prisma.kycSubmission.update({
+      where: { id: submissionId },
+      data: { status: 'APPROVED', reviewedAt: new Date(), reviewedBy: 'AUTO' },
+    });
+
+    // Notif approbation à l'utilisateur
+    if (user.fcmToken) {
+      this.fcm.send({
+        token: user.fcmToken,
+        title: 'Identité vérifiée ✓',
+        body: 'Votre compte MBONGO est maintenant pleinement actif.',
+        data: { type: 'KYC_APPROVED', submissionId },
+      }).catch(() => {});
+    }
+    this.inbox.push(userId, 'KYC_APPROVED', 'KYC approuvé', 'Votre identité a été vérifiée. Compte actif.', { submissionId }).catch(() => {});
+    if (user.email && this.brevoEmail) {
+      this.brevoEmail.sendKycStatusEmail(user.email, user.name, 'APPROVED').catch(() => {});
+    }
+    if (user.phone && this.sms) {
+      this.sms.send(user.phone, 'MBONGO: Votre identite a ete verifiee. Compte actif.').catch(() => {});
     }
   }
 }

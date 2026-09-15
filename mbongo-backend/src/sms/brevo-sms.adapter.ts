@@ -44,10 +44,10 @@ export class BrevoSmsAdapter implements SmsAdapter {
 
     if (!resp.ok) {
       const text = await resp.text().catch(() => '');
-      this.logger.error(`Brevo SMS failed: ${resp.status} ${text}`);
-      throw new Error(`SMS send failed: ${resp.status}`);
+      this.logger.error(`[BREVO-SMS-FAIL] status=${resp.status} to=${phone} body=${text}`);
+      throw new Error(`SMS Brevo échoué (${resp.status}): ${text.slice(0, 200)}`);
     }
 
-    this.logger.log(`SMS Brevo envoyé à ${phone}`);
+    this.logger.log(`[BREVO-SMS-OK] envoyé à ${phone}`);
   }
 }

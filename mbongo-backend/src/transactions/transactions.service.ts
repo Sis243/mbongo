@@ -22,6 +22,7 @@ import { CreateTvPaymentDto } from './dto/create-tv-payment.dto';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
 import { CreateWithdrawalCodeDto, RedeemWithdrawalCodeDto } from './dto/create-withdrawal-code.dto';
 import type { SmsAdapter } from '../sms/sms-adapter.interface';
+import { CinetpayService } from '../cinetpay/cinetpay.service';
 
 const DEFAULT_FEE_RULES: Record<string, { maxAmount: number; fixedFee: number; percentFee: number; agentFixedCommission: number; agentPercentCommission: number }> = {
   'add-money':    { maxAmount: 5_000_000,  fixedFee: 0, percentFee: 0.5, agentFixedCommission: 0, agentPercentCommission: 0.25 },
@@ -44,6 +45,7 @@ export class TransactionsService {
     private readonly inbox: InboxService,
     @Inject('SMS_ADAPTER') private readonly sms: SmsAdapter,
     @Optional() private readonly brevoEmail: BrevoEmailService,
+    @Optional() private readonly cinetpay: CinetpayService,
   ) {}
 
   private async loadFeeRule(feeId: string) {
@@ -278,6 +280,7 @@ export class TransactionsService {
     const idempotencyKey = this.normalizeIdempotencyKey(body.idempotencyKey);
     const existingTransaction = await this.findIdempotentTransaction(userId, idempotencyKey);
     if (existingTransaction) return this.serializeTransaction(existingTransaction);
+
     const cashAgent = await this.findActiveCashAgent(body.agentId);
     await this.assertAgentDailyLimit(cashAgent, 'CASH_IN', body.amount);
     const agentName = cashAgent?.name ?? body.agentName?.trim() ?? '';
@@ -336,14 +339,13 @@ export class TransactionsService {
       return this.serializeTransaction(transaction);
     }
 
+    const isUsd = body.currency === 'USD';
     const confirmedDeposit = await this.prisma.$transaction(async (tx) => {
       const updatedWallet = await tx.wallet.update({
         where: { id: wallet.id },
-        data: {
-          balance: {
-            increment: body.amount,
-          },
-        },
+        data: isUsd
+          ? { usdBalance: { increment: body.amount } }
+          : { balance: { increment: body.amount } },
       });
 
       const transaction = await tx.transaction.update({
@@ -352,6 +354,7 @@ export class TransactionsService {
           status: 'SUCCESS',
           metadata: JSON.stringify({
             ...metadata,
+            currency: body.currency ?? 'CDF',
             providerStatus: 'SUCCESS',
             settledAt: new Date().toISOString(),
           }),
@@ -376,10 +379,10 @@ export class TransactionsService {
           entryType: 'DEPOSIT',
           direction: 'CREDIT',
           amount: body.amount,
-          balanceBefore: wallet.balance,
-          balanceAfter: updatedWallet.balance,
+          balanceBefore: isUsd ? wallet.usdBalance : wallet.balance,
+          balanceAfter: isUsd ? updatedWallet.usdBalance : updatedWallet.balance,
           description: description || 'Depot wallet',
-          metadata: JSON.stringify({ source, agentName, agentCommission }),
+          metadata: JSON.stringify({ source, agentName, agentCommission, currency: body.currency ?? 'CDF' }),
         },
       });
 
@@ -388,17 +391,210 @@ export class TransactionsService {
 
     // Inbox + FCM — confirm deposit to user (non-blocking)
     const depositUser = await this.prisma.user.findUnique({ where: { id: userId }, select: { phone: true, fcmToken: true } });
+    const depCurrency = isUsd ? 'USD' : 'CDF';
+    const depAmtFmt = isUsd ? `$${body.amount.toFixed(2)}` : `${body.amount.toLocaleString()} CDF`;
     const depTitle = 'Dépôt confirmé';
-    const depBody = `${body.amount.toLocaleString()} CDF ont été crédités sur votre compte.`;
-    this.inbox.push(userId, 'CREDIT', depTitle, depBody, { txId: confirmedDeposit.id, amount: body.amount, source: body.source }).catch(() => undefined);
+    const depBody = `${depAmtFmt} ont été crédités sur votre compte.`;
+    this.inbox.push(userId, 'CREDIT', depTitle, depBody, { txId: confirmedDeposit.id, amount: body.amount, source: body.source, currency: depCurrency }).catch(() => undefined);
     if (depositUser?.fcmToken) {
       this.fcm.send({ token: depositUser.fcmToken, title: depTitle, body: depBody, data: { type: 'DEPOSIT_SUCCESS', txId: confirmedDeposit.id } }).catch(() => {});
     }
     if (depositUser?.phone) {
-      this.sms.send(depositUser.phone, `MBONGO: +${body.amount.toLocaleString()} CDF credite sur votre compte.`).catch(() => {});
+      this.sms.send(depositUser.phone, `MBONGO: +${depAmtFmt} credite sur votre compte.`).catch(() => {});
     }
 
     return this.serializeTransaction(confirmedDeposit);
+  }
+
+  // ── CinetPay Checkout ─────────────────────────────────────────────────────
+
+  async createCinetpayDeposit(
+    userId: string,
+    body: { amount: number; currency?: string; description?: string },
+  ) {
+    if (!this.cinetpay?.isConfigured()) {
+      throw new BadRequestException('CinetPay non configuré — vérifiez CINETPAY_API_KEY et CINETPAY_API_PASSWORD');
+    }
+
+    const feeRule = await this.loadFeeRule('add-money');
+    this.assertAmountWithin(body.amount, feeRule.maxAmount);
+
+    const currency = body.currency ?? 'CDF';
+    const description = body.description?.trim() || 'Dépôt MBONGO';
+    const fee = this.calculateFee(body.amount, feeRule);
+    const cinetpayTxId = this.cinetpay.generateTransactionId();
+
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+
+    // Crée la transaction en attente avec le cinetpayTxId comme référence
+    const tx = await this.prisma.transaction.create({
+      data: {
+        type: 'DEPOSIT_CINETPAY',
+        status: 'PENDING',
+        amount: body.amount,
+        fee,
+        receiverId: userId,
+        reference: cinetpayTxId,
+        metadata: JSON.stringify({ source: 'CinetPay', currency, description, cinetpayTxId }),
+      },
+    });
+
+    // Appel API CinetPay pour créer la session de paiement
+    const checkout = await this.cinetpay!.initiateCheckout({
+      transactionId: cinetpayTxId,
+      amount: body.amount,
+      currency,
+      description,
+      customerId: userId,
+      customerName: user.name?.split(' ')[0],
+      customerSurname: user.name?.split(' ').slice(1).join(' ') || user.name,
+      customerPhone: user.phone,
+      customerEmail: user.email ?? undefined,
+    });
+
+    // Stocke le notifyToken pour validation ultérieure du webhook
+    if (checkout.notifyToken) {
+      await this.prisma.transaction.update({
+        where: { id: tx.id },
+        data: { metadata: JSON.stringify({ source: 'CinetPay', currency, description, cinetpayTxId, notifyToken: checkout.notifyToken }) },
+      });
+    }
+
+    // Notif: paiement en attente
+    this.inbox.push(userId, 'SYSTEM', 'Paiement CinetPay en cours',
+      'Complétez le paiement sur la page CinetPay. Votre compte sera crédité automatiquement.',
+      { txId: tx.id, cinetpayTxId },
+    ).catch(() => {});
+
+    if (user.fcmToken) {
+      this.fcm.send({
+        token: user.fcmToken,
+        title: 'Paiement CinetPay en attente',
+        body: 'Ouvrez le lien pour finaliser votre dépôt.',
+        data: { type: 'DEPOSIT_PENDING', txId: tx.id },
+      }).catch(() => {});
+    }
+
+    return {
+      ...this.serializeTransaction(tx),
+      paymentUrl: checkout.paymentUrl,
+      paymentToken: checkout.paymentToken,
+      pendingConfirmation: true,
+      message: 'Complétez le paiement sur la page CinetPay. Votre compte sera crédité automatiquement.',
+    };
+  }
+
+  // Appelé par CinetpayController lors de la réception du webhook (nouvelle API CinetPay)
+  async confirmCinetpayDeposit(merchantTxId: string, incomingNotifyToken: string) {
+    const tx = await this.prisma.transaction.findFirst({
+      where: { reference: merchantTxId, type: 'DEPOSIT_CINETPAY', status: 'PENDING' },
+    });
+
+    if (!tx) {
+      this.logger.warn(`[CINETPAY-WEBHOOK] Transaction PENDING introuvable pour ${merchantTxId}`);
+      return;
+    }
+
+    const userId = tx.receiverId!;
+    const meta = JSON.parse(tx.metadata ?? '{}') as Record<string, unknown>;
+    const isUsd = (meta.currency as string) === 'USD';
+
+    // Validation du notify_token pour authentifier la notification
+    const storedToken = meta.notifyToken as string | undefined;
+    if (storedToken && storedToken !== incomingNotifyToken) {
+      this.logger.warn(`[CINETPAY-WEBHOOK] notify_token invalide pour ${merchantTxId}`);
+      return;
+    }
+
+    // Toujours re-vérifier le statut réel auprès de CinetPay (règle de sécurité)
+    let verifiedStatus: 'ACCEPTED' | 'PENDING' | 'FAILED' = 'PENDING';
+    try {
+      const verify = await this.cinetpay!.verifyPayment(merchantTxId);
+      verifiedStatus = verify.status;
+    } catch (e) {
+      this.logger.error(`[CINETPAY-WEBHOOK] Erreur vérification: ${e}`);
+      return;
+    }
+
+    if (verifiedStatus === 'FAILED') {
+      await this.prisma.transaction.update({
+        where: { id: tx.id },
+        data: { status: 'FAILED', metadata: JSON.stringify({ ...meta, providerStatus: 'FAILED' }) },
+      });
+      this.inbox.push(userId, 'SYSTEM', 'Paiement CinetPay échoué',
+        'Le paiement CinetPay a échoué. Aucun montant n\'a été prélevé.',
+        { txId: tx.id },
+      ).catch(() => {});
+      return;
+    }
+
+    if (verifiedStatus !== 'ACCEPTED') {
+      this.logger.warn(`[CINETPAY-WEBHOOK] Statut non final: ${verifiedStatus} pour ${merchantTxId}`);
+      return;
+    }
+
+    // ACCEPTED — montant = tx.amount (l'API CinetPay ne retourne plus le montant dans verify)
+    const verifiedAmount = tx.amount;
+
+    const wallet = await this.prisma.wallet.findUnique({ where: { userId } });
+    if (!wallet) {
+      this.logger.error(`[CINETPAY-WEBHOOK] Wallet introuvable pour userId=${userId}`);
+      return;
+    }
+
+    await this.prisma.$transaction(async (prisma) => {
+      const updatedWallet = await prisma.wallet.update({
+        where: { id: wallet.id },
+        data: isUsd
+          ? { usdBalance: { increment: verifiedAmount } }
+          : { balance: { increment: verifiedAmount } },
+      });
+      await prisma.transaction.update({
+        where: { id: tx.id },
+        data: {
+          status: 'SUCCESS',
+          amount: verifiedAmount,
+          metadata: JSON.stringify({ ...meta, providerStatus: 'COMPLETED', settledAt: new Date().toISOString() }),
+        },
+      });
+      await prisma.walletLedgerEntry.create({
+        data: {
+          walletId: wallet.id,
+          transactionId: tx.id,
+          entryType: 'DEPOSIT',
+          direction: 'CREDIT',
+          amount: verifiedAmount,
+          balanceBefore: isUsd ? wallet.usdBalance : wallet.balance,
+          balanceAfter: isUsd ? updatedWallet.usdBalance : updatedWallet.balance,
+          description: 'Dépôt CinetPay confirmé',
+          metadata: JSON.stringify({ source: 'CinetPay', currency: meta.currency ?? 'CDF' }),
+        },
+      });
+    });
+
+    const currency = (meta.currency as string) ?? 'CDF';
+    const amtFmt = isUsd ? `$${verifiedAmount.toFixed(2)}` : `${verifiedAmount.toLocaleString()} CDF`;
+    const notifBody = `${amtFmt} via CinetPay ont été crédités sur votre compte.`;
+
+    this.inbox.push(userId, 'CREDIT', 'Dépôt CinetPay confirmé ✓', notifBody, {
+      txId: tx.id, amount: verifiedAmount, currency,
+    }).catch(() => {});
+
+    const depUser = await this.prisma.user.findUnique({ where: { id: userId }, select: { fcmToken: true, phone: true } });
+    if (depUser?.fcmToken) {
+      this.fcm.send({
+        token: depUser.fcmToken,
+        title: 'Dépôt confirmé ✓',
+        body: notifBody,
+        data: { type: 'DEPOSIT_SUCCESS', txId: tx.id },
+      }).catch(() => {});
+    }
+    if (depUser?.phone) {
+      this.sms.send(depUser.phone, `MBONGO: +${amtFmt} credite via CinetPay.`).catch(() => {});
+    }
+
+    this.logger.log(`[CINETPAY-WEBHOOK] Wallet crédité userId=${userId} montant=${verifiedAmount} ${currency}`);
   }
 
   async createWithdrawal(body: CreateWithdrawalDto) {

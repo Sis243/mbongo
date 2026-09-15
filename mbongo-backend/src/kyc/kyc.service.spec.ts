@@ -27,7 +27,7 @@ describe('KycService submit', () => {
       $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) => callback(tx)),
     };
 
-    const service = new KycService(prisma as never);
+    const service = new KycService(prisma as never, null as never, null as never, null as never, null as never);
     return { service, prisma, tx };
   };
 

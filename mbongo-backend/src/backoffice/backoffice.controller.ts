@@ -74,6 +74,21 @@ export class BackofficeController {
     return this.backofficeService.updateUserStatus(id, body, admin);
   }
 
+  @Post('users/:id/reset-pin')
+  @RequireAdminPermissions('MANAGE_USERS')
+  resetUserPin(
+    @Param('id') id: string,
+    @CurrentAdmin() admin: AdminJwtPayload,
+  ) {
+    return this.backofficeService.resetUserPin(id, admin);
+  }
+
+  @Get('users/:id/transactions')
+  @RequireAdminPermissions('MANAGE_USERS')
+  getUserTransactions(@Param('id') id: string) {
+    return this.backofficeService.getUserTransactions(id);
+  }
+
   @Post('kyc/force-approve/:userId')
   @RequireAdminPermissions('REVIEW_KYC')
   forceApproveKyc(

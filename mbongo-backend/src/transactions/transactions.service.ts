@@ -446,7 +446,6 @@ export class TransactionsService {
       amount: body.amount,
       currency,
       description,
-      customerId: userId,
       customerName: user.name?.split(' ')[0],
       customerSurname: user.name?.split(' ').slice(1).join(' ') || user.name,
       customerPhone: user.phone,

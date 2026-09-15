@@ -18,9 +18,18 @@ class NotificationNavigation {
 int tabIndexForNotificationType(String type) {
   switch (type) {
     case 'KYC_REVIEW':
+    case 'KYC_APPROVED':
+    case 'KYC_SUBMITTED':
       return 3;
-    case 'TRANSFER_RECEIVED':
+    case 'MONEY_REQUEST':
+    case 'MONEY_REQUEST_RECEIVED':
+      return 2; // Wallet → onglet Demandes
+    case 'SUPPORT_REPLY':
+      return 3; // Profil → Support
+    case 'DEPOSIT_PENDING':
     case 'DEPOSIT_SUCCESS':
+    case 'TRANSFER_RECEIVED':
+    case 'TRANSFER_SUCCESS':
     case 'WITHDRAWAL_SUCCESS':
     case 'BILL_PAYMENT_SUCCESS':
     case 'AIRTIME_SUCCESS':

@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../../core/api/dio_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../core/utils/money.dart';
@@ -26,12 +27,46 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
   final reasonController = TextEditingController();
   String? _generatedLink;
   bool _copied = false;
+  List<Map<String, dynamic>> _savedLinks = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedLinks();
+  }
 
   @override
   void dispose() {
     amountController.dispose();
     reasonController.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadSavedLinks() async {
+    try {
+      final res = await ref.read(dioClientProvider).get('/payment-links/my');
+      final list = (res['links'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      if (mounted) setState(() => _savedLinks = list);
+    } catch (_) {}
+  }
+
+  Future<void> _saveToBackend(String title, double amount, String currency, String description) async {
+    try {
+      await ref.read(dioClientProvider).post('/payment-links', {
+        'title': title,
+        'amount': amount,
+        'currency': currency,
+        'description': description,
+      });
+      await _loadSavedLinks();
+    } catch (_) {}
+  }
+
+  Future<void> _deleteLink(String id) async {
+    try {
+      await ref.read(dioClientProvider).delete('/payment-links/$id');
+      await _loadSavedLinks();
+    } catch (_) {}
   }
 
   void _generate() {
@@ -65,6 +100,9 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
       _generatedLink = link;
       _copied = false;
     });
+
+    // Persist to backend
+    _saveToBackend(reasonController.text.trim(), amount, currency, reasonController.text.trim());
   }
 
   Future<void> _copyLink() async {
@@ -201,6 +239,23 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
                   ],
                   const SizedBox(height: 18),
                   _buildInfoCard(palette),
+                  if (_savedLinks.isNotEmpty) ...[
+                    const SizedBox(height: 24),
+                    const Text(
+                      'Liens sauvegardés',
+                      style: TextStyle(color: AppColors.text, fontSize: 18, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 12),
+                    ..._savedLinks.map((link) => _SavedLinkTile(
+                          link: link,
+                          palette: palette,
+                          onDelete: () => _deleteLink(link['id'] as String),
+                          onShare: () => Share.share(
+                            'Paiement MBONGO\n${link['title'] ?? ''}\n\nhttps://mbongo.app/pay?to=&amount=${link['amount']}&currency=${link['currency']}&reason=${Uri.encodeComponent(link['description'] ?? '')}',
+                            subject: 'Lien de paiement MBONGO',
+                          ),
+                        )),
+                  ],
                 ],
               ),
             ),
@@ -528,6 +583,73 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
                 height: 1.4,
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SavedLinkTile extends StatelessWidget {
+  final Map<String, dynamic> link;
+  final MbongoThemePalette palette;
+  final VoidCallback onDelete;
+  final VoidCallback onShare;
+
+  const _SavedLinkTile({
+    required this.link,
+    required this.palette,
+    required this.onDelete,
+    required this.onShare,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final amount = (link['amount'] as num?)?.toDouble() ?? 0.0;
+    final currency = link['currency'] as String? ?? 'CDF';
+    final title = link['title'] as String? ?? '';
+    final status = link['status'] as String? ?? 'ACTIVE';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: palette.panel.withValues(alpha: 0.92),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: AppColors.border.withValues(alpha: 0.20)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: palette.accentStrong.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(Icons.link_rounded, color: palette.accentStrong, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(title, style: const TextStyle(color: AppColors.text, fontWeight: FontWeight.w800)),
+                Text(
+                  '${Money.format(amount, currency)} · $status',
+                  style: const TextStyle(color: AppColors.textSoft, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            onPressed: onShare,
+            icon: const Icon(Icons.share_rounded, color: AppColors.textSoft, size: 20),
+            tooltip: 'Partager',
+          ),
+          IconButton(
+            onPressed: onDelete,
+            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
+            tooltip: 'Supprimer',
           ),
         ],
       ),

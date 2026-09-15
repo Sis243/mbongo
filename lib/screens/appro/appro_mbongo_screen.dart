@@ -28,6 +28,7 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
   CashAgentOption? _selectedCashAgent;
   bool _loadingCashAgents = false;
   bool _submitting = false;
+
   String _cashAgentError = '';
 
   String selectedSource = 'Compte bancaire';
@@ -131,9 +132,15 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
 
     try {
       final client = ref.read(dioClientProvider);
-      await client.post('/transactions/deposit', {
+      final currency = selectedWallet == 'Portefeuille USD' ? 'USD' : 'CDF';
+      final isMobileMoney = selectedSource == 'Mobile Money';
+
+      final resp = await client.post('/transactions/deposit', {
         'amount': amount,
         'source': selectedSource,
+        'currency': currency,
+        if (isMobileMoney && phoneController.text.trim().isNotEmpty)
+          'mobileMoneyPhone': phoneController.text.trim(),
         if (noteController.text.trim().isNotEmpty)
           'description': noteController.text.trim(),
         if (_selectedCashAgent != null) 'agentId': _selectedCashAgent!.id,
@@ -143,12 +150,31 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
       ref.refresh(walletProvider.future).ignore();
 
       if (!mounted) return;
-      amountController.clear();
-      noteController.clear();
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-            content: Text('Depot enregistre : ${Money.format(amount, 'CDF')}')),
-      );
+
+      final isPending = resp['pendingConfirmation'] == true;
+
+      if (isMobileMoney && isPending) {
+        await showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (ctx) => _MobileMoneyPendingDialog(
+            phone: phoneController.text.trim(),
+            amount: amount,
+            currency: currency,
+            onClose: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).pop();
+            },
+          ),
+        );
+      } else {
+        amountController.clear();
+        noteController.clear();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+              content: Text('Depot enregistre : ${Money.format(amount, currency)}')),
+        );
+      }
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -597,6 +623,119 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
           ),
         );
       }).toList(),
+    );
+  }
+}
+
+// ── Dialogue d'attente confirmation Mobile Money ─────────────────────────────
+
+class _MobileMoneyPendingDialog extends StatelessWidget {
+  final String phone;
+  final double amount;
+  final String currency;
+  final VoidCallback onClose;
+
+  const _MobileMoneyPendingDialog({
+    required this.phone,
+    required this.amount,
+    required this.currency,
+    required this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = MbongoThemeController.current;
+    final amtFmt = currency == 'USD'
+        ? '\$${amount.toStringAsFixed(2)}'
+        : '${amount.toStringAsFixed(0)} CDF';
+
+    return Dialog(
+      backgroundColor: palette.panelAlt,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 72,
+              height: 72,
+              decoration: BoxDecoration(
+                color: AppColors.cyan.withValues(alpha: 0.15),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.phone_android_rounded, color: AppColors.cyan, size: 36),
+            ),
+            const SizedBox(height: 20),
+            const Text(
+              'Confirmez sur votre téléphone',
+              style: TextStyle(
+                color: AppColors.text,
+                fontWeight: FontWeight.w900,
+                fontSize: 18,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              'Une demande de $amtFmt a été envoyée au numéro $phone.\n\nAcceptez le paiement USSD sur votre téléphone pour créditer votre compte Mbongo.',
+              style: const TextStyle(
+                color: AppColors.textSoft,
+                fontSize: 13.5,
+                height: 1.5,
+              ),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 20),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              decoration: BoxDecoration(
+                color: AppColors.cyan.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: AppColors.cyan.withValues(alpha: 0.25)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: AppColors.cyan,
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  const Text(
+                    'En attente de confirmation…',
+                    style: TextStyle(
+                      color: AppColors.cyan,
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 24),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton(
+                onPressed: onClose,
+                style: OutlinedButton.styleFrom(
+                  side: BorderSide(color: palette.accent.withValues(alpha: 0.4)),
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  padding: const EdgeInsets.symmetric(vertical: 14),
+                ),
+                child: const Text(
+                  'Fermer — je vérifierai dans l\'historique',
+                  style: TextStyle(color: AppColors.textSoft, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -33,7 +33,10 @@ class ProfileScreen extends ConsumerStatefulWidget {
   ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+class _ProfileScreenState extends ConsumerState<ProfileScreen>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _entryCtrl;
+
   final ImagePicker _picker = ImagePicker();
   File? _profileImage;
   File? _kycSelfie;
@@ -47,8 +50,37 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   @override
   void initState() {
     super.initState();
+    _entryCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..forward();
     _loadProfileImage();
     _loadKycState();
+  }
+
+  @override
+  void dispose() {
+    _entryCtrl.dispose();
+    super.dispose();
+  }
+
+  Widget _animated(int index, Widget child) {
+    final start = (index * 0.06).clamp(0.0, 0.9);
+    final end = (start + 0.4).clamp(0.0, 1.0);
+    final curve = CurvedAnimation(
+      parent: _entryCtrl,
+      curve: Interval(start, end, curve: Curves.easeOut),
+    );
+    return FadeTransition(
+      opacity: curve,
+      child: SlideTransition(
+        position: Tween<Offset>(
+          begin: const Offset(0, 0.08),
+          end: Offset.zero,
+        ).animate(curve),
+        child: child,
+      ),
+    );
   }
 
   Future<void> _loadProfileImage() async {
@@ -213,18 +245,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             children: [
               _buildHeader(name),
               const SizedBox(height: 18),
-              _buildIdentityBoard(
+              _animated(0, _buildIdentityBoard(
                 name: name,
                 photoVerified: photoVerified,
-              ),
+              )),
               if (currentUser?.email == null || (currentUser?.email ?? '').isEmpty) ...[
                 const SizedBox(height: 14),
-                _buildEmailPromptBanner(context),
+                _animated(1, _buildEmailPromptBanner(context)),
               ],
                                   const SizedBox(height: 18),
-                                  _buildKycPanel(context),
+                                  _animated(2, _buildKycPanel(context)),
                                   const SizedBox(height: 18),
-                                  _buildActionTile(
+                                  _animated(3, _buildActionTile(
                                     icon: Icons.qr_code_rounded,
                                     title: 'Mon QR de paiement',
                                     subtitle: 'Partager pour recevoir',
@@ -235,9 +267,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                         MaterialPageRoute(builder: (_) => const ShareProfileScreen()),
                                       );
                                     },
-                                  ),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(4, _buildActionTile(
                                     icon: Icons.edit_rounded,
                                     title: 'Modifier le profil',
                                     subtitle: 'Nom et informations',
@@ -250,9 +282,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                         ),
                                       );
                                     },
-                                  ),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(5, _buildActionTile(
                                     icon: Icons.verified_user_rounded,
                                     title: 'Statut KYC',
                                     subtitle: _kycStatus == 'en_attente'
@@ -273,174 +305,97 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                       if (!context.mounted) return;
                                       await _loadKycState();
                                     },
-                                  ),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(6, _buildActionTile(
                                     icon: Icons.shield_outlined,
                                     title: 'Securite',
                                     subtitle: 'Biometrie et alertes',
                                     color: MbongoThemeController.current.accent,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const SecurityScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SecurityScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(7, _buildActionTile(
                                     icon: Icons.pin_rounded,
                                     title: 'Code PIN',
                                     subtitle: 'Mettre a jour',
                                     color: AppColors.gold,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const ChangePinScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChangePinScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(8, _buildActionTile(
                                     icon: Icons.credit_card_rounded,
                                     title: 'Cartes',
                                     subtitle: 'Voir les cartes MBONGO',
                                     color: AppColors.primary,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const VirtualCardsScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VirtualCardsScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(9, _buildActionTile(
                                     icon: Icons.settings_rounded,
                                     title: 'Themes',
                                     subtitle: 'Style et preferences',
                                     color: AppColors.green,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const SettingsScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(10, _buildActionTile(
                                     icon: Icons.support_agent_rounded,
                                     title: 'Support MBONGO',
                                     subtitle: 'contact@mbongo.cd',
                                     color: AppColors.orange,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const SupportScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SupportScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(11, _buildActionTile(
                                     icon: Icons.help_outline_rounded,
                                     title: 'FAQ',
                                     subtitle: 'Questions rapides',
                                     color: MbongoThemeController.current.accentStrong,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const FaqScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FaqScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(12, _buildActionTile(
                                     icon: Icons.privacy_tip_outlined,
                                     title: 'Politique de confidentialité',
                                     subtitle: 'Vos données et vos droits',
                                     color: AppColors.cyan,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const PrivacyPolicyScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(13, _buildActionTile(
                                     icon: Icons.currency_exchange_rounded,
                                     title: 'Taux de change',
                                     subtitle: 'Cours des devises',
                                     color: AppColors.cyan,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const ExchangeRatesScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExchangeRatesScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(14, _buildActionTile(
                                     icon: Icons.group_add_rounded,
                                     title: 'Parrainage',
                                     subtitle: 'Invitez vos proches',
                                     color: AppColors.green,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const ReferralScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReferralScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(15, _buildActionTile(
                                     icon: Icons.gavel_rounded,
                                     title: 'Litiges & Reclamations',
                                     subtitle: 'Signalez un probleme',
                                     color: AppColors.orange,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const DisputeScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DisputeScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(16, _buildActionTile(
                                     icon: Icons.store_rounded,
                                     title: 'Agents de cash',
                                     subtitle: 'Trouver un agent pres de vous',
                                     color: AppColors.primary,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const AgentsScreen(),
-                                        ),
-                                      );
-                                    },
-                                  ),
+                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AgentsScreen())),
+                                  )),
                                   const SizedBox(height: 10),
-                                  _buildActionTile(
+                                  _animated(17, _buildActionTile(
                                     icon: Icons.logout_rounded,
                                     title: 'Deconnexion',
                                     subtitle: 'Fermer la session',
@@ -451,35 +406,23 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                                         context: context,
                                         builder: (_) => AlertDialog(
                                           title: const Text('Déconnexion'),
-                                          content: const Text(
-                                            'Voulez-vous vraiment fermer votre session ?',
-                                          ),
+                                          content: const Text('Voulez-vous vraiment fermer votre session ?'),
                                           actions: [
-                                            TextButton(
-                                              onPressed: () => Navigator.pop(context, false),
-                                              child: const Text('Annuler'),
-                                            ),
+                                            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
                                             TextButton(
                                               onPressed: () => Navigator.pop(context, true),
-                                              style: TextButton.styleFrom(
-                                                foregroundColor: AppColors.red,
-                                              ),
-                                              child: const Text(
-                                                'Se déconnecter',
-                                                style: TextStyle(fontWeight: FontWeight.w800),
-                                              ),
+                                              style: TextButton.styleFrom(foregroundColor: AppColors.red),
+                                              child: const Text('Se déconnecter', style: TextStyle(fontWeight: FontWeight.w800)),
                                             ),
                                           ],
                                         ),
                                       );
                                       if (confirmed != true) return;
-                                      await ref
-                                          .read(authProvider.notifier)
-                                          .logout();
+                                      await ref.read(authProvider.notifier).logout();
                                       if (!context.mounted) return;
                                       context.go('/auth/login');
                                     },
-                                  ),
+                                  )),
                                 ],
                               ),
                             ],

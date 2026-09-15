@@ -69,6 +69,7 @@ enum _AdminSection {
   agents,
   terminals,
   tickets,
+  support,
   integrations,
   kyc,
 }
@@ -584,7 +585,8 @@ class _AdminSidebar extends StatelessWidget {
       (label: 'Marchands', icon: Icons.storefront_rounded, section: _AdminSection.merchants),
       (label: 'Agents', icon: Icons.support_agent_rounded, section: _AdminSection.agents),
       (label: 'Terminaux POS', icon: Icons.point_of_sale_rounded, section: _AdminSection.terminals),
-      (label: 'Tickets', icon: Icons.receipt_long_rounded, section: _AdminSection.tickets),
+      (label: 'Tickets POS', icon: Icons.receipt_long_rounded, section: _AdminSection.tickets),
+      (label: 'Support', icon: Icons.headset_mic_rounded, section: _AdminSection.support),
       (label: 'Integrations', icon: Icons.hub_rounded, section: _AdminSection.integrations),
       (label: 'KYC', icon: Icons.verified_user_rounded, section: _AdminSection.kyc),
     ];
@@ -794,6 +796,7 @@ class _AdminContent extends StatelessWidget {
           onCreateTerminal: onCreateTerminal,
         ),
       _AdminSection.tickets => _TicketsSection(data: data),
+      _AdminSection.support => const _SupportTicketsSection(),
       _AdminSection.integrations => _IntegrationsSection(data: data),
       _AdminSection.kyc => _KycSection(data: data),
     };
@@ -1147,6 +1150,397 @@ class _TicketsSection extends StatelessWidget {
     );
   }
 }
+
+// ── Support Tickets Section ───────────────────────────────────────────────────
+
+class _SupportTicketsSection extends ConsumerStatefulWidget {
+  const _SupportTicketsSection();
+
+  @override
+  ConsumerState<_SupportTicketsSection> createState() => _SupportTicketsSectionState();
+}
+
+class _SupportTicketsSectionState extends ConsumerState<_SupportTicketsSection> {
+  String? _statusFilter;
+  List<Map<String, dynamic>> _tickets = [];
+  Map<String, dynamic> _stats = {'OPEN': 0, 'IN_PROGRESS': 0, 'CLOSED': 0};
+  bool _loading = true;
+  Map<String, dynamic>? _detail;
+  final _replyCtrl = TextEditingController();
+  bool _sending = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadTickets();
+  }
+
+  @override
+  void dispose() {
+    _replyCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadTickets() async {
+    setState(() => _loading = true);
+    try {
+      final client = ref.read(dioClientProvider);
+      final results = await Future.wait([
+        client.get('/backoffice/support-tickets/stats'),
+        client.get('/backoffice/support-tickets${_statusFilter != null ? '?status=$_statusFilter' : ''}'),
+      ]);
+      final statsRes = results[0] as Map;
+      final ticketsRes = results[1] as Map;
+      if (mounted) {
+        setState(() {
+          _stats = Map<String, dynamic>.from(statsRes);
+          final list = ticketsRes['tickets'] as List? ?? [];
+          _tickets = list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        });
+      }
+    } catch (_) {}
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _openTicket(String id) async {
+    try {
+      final res = await ref.read(dioClientProvider).get('/backoffice/support-tickets/$id');
+      if (mounted) setState(() => _detail = Map<String, dynamic>.from(res as Map));
+    } catch (_) {}
+  }
+
+  Future<void> _sendReply(String ticketId) async {
+    final text = _replyCtrl.text.trim();
+    if (text.isEmpty) return;
+    setState(() => _sending = true);
+    try {
+      await ref.read(dioClientProvider).post('/backoffice/support-tickets/$ticketId/reply', {'content': text});
+      _replyCtrl.clear();
+      await _openTicket(ticketId);
+    } catch (_) {}
+    if (mounted) setState(() => _sending = false);
+  }
+
+  Future<void> _updateStatus(String ticketId, String status) async {
+    try {
+      await ref.read(dioClientProvider).patch('/backoffice/support-tickets/$ticketId/status', {'status': status});
+      await _openTicket(ticketId);
+      await _loadTickets();
+    } catch (_) {}
+  }
+
+  String _statusLabel(String s) => switch (s) {
+    'OPEN' => 'Ouvert',
+    'IN_PROGRESS' => 'En cours',
+    'CLOSED' => 'Fermé',
+    _ => s,
+  };
+
+  Color _statusColor(String s) => switch (s) {
+    'OPEN' => Colors.orange,
+    'IN_PROGRESS' => Colors.blue,
+    _ => Colors.green,
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    if (_detail != null) return _buildDetail();
+    return _buildList();
+  }
+
+  Widget _buildList() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _ActionHeader(
+          title: 'Support clients',
+          subtitle: 'Gestion des tickets et échanges avec les utilisateurs.',
+          actions: [_HeaderAction(label: 'Actualiser', onTap: _loadTickets)],
+        ),
+        const SizedBox(height: 14),
+        Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            _StatChip(label: 'Ouverts', count: _stats['OPEN'] as int? ?? 0, color: Colors.orange),
+            _StatChip(label: 'En cours', count: _stats['IN_PROGRESS'] as int? ?? 0, color: Colors.blue),
+            _StatChip(label: 'Fermés', count: _stats['CLOSED'] as int? ?? 0, color: Colors.green),
+          ],
+        ),
+        const SizedBox(height: 14),
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              for (final entry in [
+                ('Tous', null),
+                ('Ouvert', 'OPEN'),
+                ('En cours', 'IN_PROGRESS'),
+                ('Fermé', 'CLOSED'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: FilterChip(
+                    label: Text(entry.$1),
+                    selected: _statusFilter == entry.$2,
+                    onSelected: (_) {
+                      setState(() => _statusFilter = entry.$2);
+                      _loadTickets();
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 14),
+        if (_loading)
+          const Center(child: Padding(padding: EdgeInsets.all(40), child: CircularProgressIndicator()))
+        else if (_tickets.isEmpty)
+          _GlassCard(
+            child: const Center(
+              child: Padding(
+                padding: EdgeInsets.all(24),
+                child: Text('Aucun ticket.', style: TextStyle(color: AppColors.textSoft, fontWeight: FontWeight.w700)),
+              ),
+            ),
+          )
+        else
+          ..._tickets.map(
+            (t) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: _TicketListTile(
+                ticket: t,
+                statusLabel: _statusLabel(t['status'] as String? ?? 'OPEN'),
+                statusColor: _statusColor(t['status'] as String? ?? 'OPEN'),
+                onTap: () => _openTicket(t['id'] as String),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildDetail() {
+    final palette = MbongoThemeController.current;
+    final ticket = _detail!;
+    final messages = (ticket['messages'] as List? ?? []).map((m) => Map<String, dynamic>.from(m as Map)).toList();
+    final ticketId = ticket['id'] as String;
+    final status = ticket['status'] as String? ?? 'OPEN';
+    final user = ticket['user'] as Map? ?? {};
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: () => setState(() => _detail = null),
+              icon: const Icon(Icons.arrow_back_ios_rounded, color: AppColors.text),
+            ),
+            Expanded(
+              child: Text(
+                ticket['subject'] as String? ?? '',
+                style: const TextStyle(color: AppColors.text, fontSize: 16, fontWeight: FontWeight.w800),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            DropdownButton<String>(
+              value: status,
+              dropdownColor: palette.panel,
+              style: const TextStyle(color: AppColors.text, fontWeight: FontWeight.w700, fontSize: 13),
+              underline: const SizedBox(),
+              items: ['OPEN', 'IN_PROGRESS', 'CLOSED']
+                  .map((s) => DropdownMenuItem(value: s, child: Text(_statusLabel(s))))
+                  .toList(),
+              onChanged: (s) {
+                if (s != null) _updateStatus(ticketId, s);
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        if (user['name'] != null || user['phone'] != null)
+          Padding(
+            padding: const EdgeInsets.only(left: 12, bottom: 10),
+            child: Text(
+              '${user['name'] ?? ''} · ${user['phone'] ?? ''}'.trim(),
+              style: const TextStyle(color: AppColors.textSoft, fontSize: 13),
+            ),
+          ),
+        _GlassCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: messages.map((msg) {
+              final isAdmin = msg['authorType'] == 'ADMIN';
+              return Align(
+                alignment: isAdmin ? Alignment.centerRight : Alignment.centerLeft,
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  decoration: BoxDecoration(
+                    color: isAdmin
+                        ? palette.accentStrong.withValues(alpha: 0.18)
+                        : AppColors.border.withValues(alpha: 0.24),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: isAdmin ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        isAdmin ? 'Admin' : (user['name']?.toString() ?? 'Utilisateur'),
+                        style: TextStyle(
+                          color: isAdmin ? palette.accentStrong : AppColors.textSoft,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(msg['content'] as String? ?? '', style: const TextStyle(color: AppColors.text)),
+                    ],
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+        if (status != 'CLOSED') ...[
+          const SizedBox(height: 12),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _replyCtrl,
+                  style: const TextStyle(color: AppColors.text),
+                  decoration: InputDecoration(
+                    hintText: 'Répondre au ticket...',
+                    hintStyle: const TextStyle(color: AppColors.textSoft),
+                    filled: true,
+                    fillColor: palette.panel,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  maxLines: 3,
+                  minLines: 1,
+                ),
+              ),
+              const SizedBox(width: 10),
+              _sending
+                  ? const SizedBox(width: 44, height: 44, child: CircularProgressIndicator(strokeWidth: 2))
+                  : IconButton(
+                      onPressed: () => _sendReply(ticketId),
+                      icon: Icon(Icons.send_rounded, color: palette.accentStrong, size: 28),
+                    ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _StatChip extends StatelessWidget {
+  final String label;
+  final int count;
+  final Color color;
+
+  const _StatChip({required this.label, required this.count, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.12),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: color.withValues(alpha: 0.30)),
+      ),
+      child: Text(
+        '$count $label',
+        style: TextStyle(color: color, fontWeight: FontWeight.w800, fontSize: 13),
+      ),
+    );
+  }
+}
+
+class _TicketListTile extends StatelessWidget {
+  final Map<String, dynamic> ticket;
+  final String statusLabel;
+  final Color statusColor;
+  final VoidCallback onTap;
+
+  const _TicketListTile({
+    required this.ticket,
+    required this.statusLabel,
+    required this.statusColor,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final user = ticket['user'] as Map? ?? {};
+    final msgs = ticket['messages'] as List? ?? [];
+    final lastMsg = msgs.isNotEmpty ? (msgs.last as Map)['content'] as String? ?? '' : '';
+    final userName = user['name']?.toString() ?? user['phone']?.toString() ?? '';
+
+    return _GlassCard(
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(18),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      ticket['subject'] as String? ?? '',
+                      style: const TextStyle(color: AppColors.text, fontWeight: FontWeight.w800),
+                    ),
+                    if (userName.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(userName, style: const TextStyle(color: AppColors.textSoft, fontSize: 12)),
+                    ],
+                    if (lastMsg.isNotEmpty) ...[
+                      const SizedBox(height: 3),
+                      Text(
+                        lastMsg,
+                        style: const TextStyle(color: AppColors.textSoft, fontSize: 12),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(width: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  statusLabel,
+                  style: TextStyle(color: statusColor, fontWeight: FontWeight.w800, fontSize: 11),
+                ),
+              ),
+              const SizedBox(width: 6),
+              const Icon(Icons.chevron_right_rounded, color: AppColors.textSoft),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
 
 class _IntegrationsSection extends StatelessWidget {
   final _AdminData data;

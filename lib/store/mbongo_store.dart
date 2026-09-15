@@ -116,7 +116,6 @@ class MbongoStore {
     ServiceItem(title: "Envoi d'argent", icon: Icons.send_rounded),
     ServiceItem(title: 'Demande argent', icon: Icons.request_quote_rounded),
     ServiceItem(title: 'Change', icon: Icons.currency_exchange_rounded),
-    ServiceItem(title: 'International', icon: Icons.public_rounded),
     ServiceItem(title: 'Retrait', icon: Icons.download_rounded, isNew: true),
     ServiceItem(title: 'Cartes', icon: Icons.credit_card_rounded),
     ServiceItem(title: 'Airtime', icon: Icons.phone_android_rounded),

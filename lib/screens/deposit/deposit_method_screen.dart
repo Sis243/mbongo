@@ -4,6 +4,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
 import '../appro/appro_mbongo_screen.dart';
+import 'cinetpay_deposit_screen.dart';
 
 class DepositMethodScreen extends StatelessWidget {
   const DepositMethodScreen({super.key});
@@ -98,6 +99,21 @@ class DepositMethodScreen extends StatelessWidget {
                 MaterialPageRoute(
                   builder: (_) => const ApproMbongoScreen(initialSource: 'Compte bancaire'),
                 ),
+              ),
+            ),
+            const SizedBox(height: 12),
+
+            // CinetPay — carte, Orange Money, MTN, Wave…
+            _MethodTile(
+              icon: Icons.credit_card_rounded,
+              color: AppColors.gold,
+              title: 'CinetPay',
+              subtitle: 'Orange Money, MTN Money, Wave, Visa/Mastercard et plus.',
+              badge: 'Disponible',
+              badgeColor: AppColors.green,
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const CinetpayDepositScreen()),
               ),
             ),
           ],

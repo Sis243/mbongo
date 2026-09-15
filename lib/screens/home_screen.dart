@@ -24,7 +24,6 @@ import 'request_money/request_money_screen.dart';
 import 'transactions_screen.dart';
 import 'transfer/send_money_screen.dart';
 import 'merchant/merchant_payment_screen.dart';
-import 'transfer/transfer_international_screen.dart';
 import 'wallet/wallet_screen.dart';
 import 'tv/tv_subscription_screen.dart';
 import 'withdraw/withdraw_screen.dart';
@@ -89,7 +88,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ServiceItem(title: 'Envoyer', icon: Icons.send_rounded),
       ServiceItem(title: 'Demander', icon: Icons.request_quote_rounded),
       ServiceItem(title: 'Changer', icon: Icons.currency_exchange_rounded),
-      ServiceItem(title: 'International', icon: Icons.public_rounded, isSoon: true),
       ServiceItem(title: 'Retirer', icon: Icons.download_rounded, isNew: true),
       ServiceItem(title: 'Mes cartes', icon: Icons.credit_card_rounded),
       ServiceItem(title: 'Unites', icon: Icons.phone_android_rounded),
@@ -752,7 +750,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (title.contains('Envoyer')) return palette.accent;
     if (title.contains('Demander')) return AppColors.green;
     if (title.contains('Changer')) return AppColors.gold;
-    if (title.contains('International')) return AppColors.blueSoft;
     if (title.contains('Retirer')) return AppColors.orange;
     if (title.contains('cartes')) return palette.accentStrong;
     if (title.contains('Unites')) return AppColors.orange;
@@ -772,7 +769,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (title.contains('Envoyer')) return const SendMoneyScreen();
     if (title.contains('Demander')) return const RequestMoneyScreen();
     if (title.contains('Changer')) return const ExchangeMoneyScreen();
-    if (title.contains('International')) return const TransferInternationalScreen();
     if (title.contains('Retirer')) return const WithdrawScreen();
     if (title.contains('cartes')) return const VirtualCardsScreen();
     if (title.contains('Unites')) return const BuyAirtimeScreen();
@@ -830,17 +826,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     // QR scan : action directe, pas de screen widget
     if (title.contains('Scanner QR')) {
       await scanAndRoute(context);
-      return;
-    }
-    // Module international en cours de déploiement
-    if (title.contains('International')) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: const Text('Transfert international — bientôt disponible 🌍'),
-        backgroundColor: AppColors.blueSoft,
-        behavior: SnackBarBehavior.floating,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        duration: const Duration(seconds: 3),
-      ));
       return;
     }
     final screen = _screenForService(title);

@@ -21,6 +21,7 @@ class _AgentCashInScreenState extends ConsumerState<AgentCashInScreen> {
   bool _loading = false;
   bool _success = false;
   Map<String, dynamic>? _result;
+  String _currency = 'CDF';
 
   Future<void> _submit() async {
     final phone = _phoneCtrl.text.trim();
@@ -43,10 +44,11 @@ class _AgentCashInScreenState extends ConsumerState<AgentCashInScreen> {
       final resp = await client.post('/transactions/deposit', {
         'userId': userId,
         'amount': amount,
+        'currency': _currency,
         'source': 'agent_cashin',
         'description': _descCtrl.text.trim().isNotEmpty
             ? _descCtrl.text.trim()
-            : 'Cash-In via agent',
+            : 'Cash-In via agent ($_currency)',
         'agentName': me?.name ?? '',
         'agentId': me?.phone ?? '',
       });
@@ -119,13 +121,25 @@ class _AgentCashInScreenState extends ConsumerState<AgentCashInScreen> {
                   ),
                 ),
                 const SizedBox(height: 14),
+                // Sélecteur de devise CDF / USD
+                Row(
+                  children: [
+                    const Text('Devise :', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                    const SizedBox(width: 12),
+                    _CurrencyToggle(
+                      value: _currency,
+                      onChanged: (v) => setState(() => _currency = v),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
                 TextField(
                   controller: _amountCtrl,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
-                    labelText: 'Montant (CDF)',
-                    prefixIcon: Icon(Icons.attach_money_rounded),
-                    hintText: '10000',
+                  decoration: InputDecoration(
+                    labelText: 'Montant ($_currency)',
+                    prefixIcon: const Icon(Icons.attach_money_rounded),
+                    hintText: _currency == 'USD' ? '10.00' : '10000',
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -459,6 +473,48 @@ class _SuccessView extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+// ── Widget toggle CDF / USD ───────────────────────────────────────────────────
+
+class _CurrencyToggle extends StatelessWidget {
+  final String value;
+  final ValueChanged<String> onChanged;
+  const _CurrencyToggle({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: ['CDF', 'USD'].map((c) {
+        final selected = value == c;
+        return GestureDetector(
+          onTap: () => onChanged(c),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            margin: const EdgeInsets.only(right: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+            decoration: BoxDecoration(
+              color: selected ? AppColors.green : Colors.transparent,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: selected ? AppColors.green : AppColors.border,
+                width: 1.5,
+              ),
+            ),
+            child: Text(
+              c,
+              style: TextStyle(
+                color: selected ? Colors.white : AppColors.textSoft,
+                fontWeight: FontWeight.w800,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        );
+      }).toList(),
     );
   }
 }

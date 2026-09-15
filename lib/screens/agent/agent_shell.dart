@@ -11,7 +11,6 @@ import '../../screens/exchange/exchange_money_screen.dart';
 import '../../screens/profile/security_screen.dart';
 import '../../screens/transactions_screen.dart';
 import '../../screens/transfer/send_money_screen.dart';
-import '../../screens/transfer/transfer_international_screen.dart';
 import '../../screens/tv/tv_subscription_screen.dart';
 import 'agent_cashin_screen.dart';
 import 'agent_dashboard_screen.dart';
@@ -255,8 +254,6 @@ class _AgentDrawer extends ConsumerWidget {
                       () => onNavigate(const ApproMbongoScreen())),
                   _item(context, Icons.currency_exchange_rounded, 'Change de devises', AppColors.gold,
                       () => onNavigate(const ExchangeMoneyScreen())),
-                  _item(context, Icons.swap_horiz_rounded, 'Transfert international', AppColors.gold,
-                      () => onNavigate(const TransferInternationalScreen())),
                   _item(context, Icons.receipt_rounded, 'Paiement de factures', AppColors.gold,
                       () => onNavigate(const TvSubscriptionScreen())),
                   _item(context, Icons.phone_android_rounded, 'Recharge mobile', AppColors.green,

@@ -24,6 +24,7 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
   // 0 = phone, 1 = otp, 2 = new pin
   int _step = 0;
   bool _loading = false;
+  bool _noDelivery = false;
   String? _testCode;
   String _sentVia = 'SMS';
 
@@ -54,15 +55,20 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
       final email = emailCtrl.text.trim();
       final res = await ApiService.requestOtp(phone, purpose: 'reset', email: email.isNotEmpty ? email : null);
       if (!mounted) return;
-      final via = res['via']?.toString() ?? '';
+      final via = res['via']?.toString() ?? 'none';
+      final smsSent = via.contains('sms');
+      final emailSent = via.contains('email');
       setState(() {
         _testCode = res['code']?.toString();
-        _sentVia = via.contains('email') && via.contains('sms')
+        _sentVia = smsSent && emailSent
             ? 'SMS et email'
-            : via.contains('email')
+            : emailSent
                 ? 'email'
-                : 'SMS';
+                : smsSent
+                    ? 'SMS'
+                    : 'aucun canal';
         _step = 1;
+        _noDelivery = !smsSent && !emailSent;
       });
     } catch (e) {
       if (mounted) _snack(e.toString());
@@ -180,14 +186,61 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
                   controller: emailCtrl,
                   keyboardType: TextInputType.emailAddress,
                   decoration: const InputDecoration(
-                    labelText: 'Email (optionnel)',
-                    hintText: 'Pour recevoir le code par email aussi',
+                    labelText: 'Email (optionnel — recommandé)',
+                    hintText: 'Recevez le code aussi par email',
                     prefixIcon: Icon(Icons.email_outlined),
                   ),
+                ),
+                const SizedBox(height: 8),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: AppColors.gold.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppColors.gold.withValues(alpha: 0.25)),
+                  ),
+                  child: const Row(children: [
+                    Icon(Icons.info_outline, color: AppColors.gold, size: 16),
+                    SizedBox(width: 8),
+                    Expanded(child: Text(
+                      'Renseignez votre email pour garantir la réception du code si le SMS échoue.',
+                      style: TextStyle(color: AppColors.textSoft, fontSize: 12, height: 1.4),
+                    )),
+                  ]),
                 ),
                 const SizedBox(height: 18),
                 _btn('Envoyer le code', _sendOtp),
               ] else if (_step == 1) ...[
+                if (_noDelivery) ...[
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 14),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.10),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: Colors.red.withValues(alpha: 0.30)),
+                    ),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Row(children: [
+                        Icon(Icons.warning_amber_rounded, color: Colors.red, size: 18),
+                        SizedBox(width: 8),
+                        Text('Code non envoyé automatiquement', style: TextStyle(color: Colors.red, fontWeight: FontWeight.w800, fontSize: 13)),
+                      ]),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Le SMS n\'a pas pu être envoyé. Contactez le support Mbongo avec votre numéro pour recevoir le code :\n\nsupport@mbongo.cd\nou WhatsApp : +243 XXX XXX XXX',
+                        style: TextStyle(color: AppColors.textSoft, fontSize: 12.5, height: 1.5),
+                      ),
+                      const SizedBox(height: 8),
+                      TextButton.icon(
+                        onPressed: () => setState(() { _step = 0; _noDelivery = false; }),
+                        icon: const Icon(Icons.arrow_back, size: 16),
+                        label: const Text('Retour — ajouter un email'),
+                        style: TextButton.styleFrom(foregroundColor: AppColors.gold, padding: EdgeInsets.zero),
+                      ),
+                    ]),
+                  ),
+                ],
                 TextField(
                   controller: otpCtrl,
                   keyboardType: TextInputType.number,
@@ -195,6 +248,12 @@ class _ForgotPinScreenState extends State<ForgotPinScreen> {
                   textAlign: TextAlign.center,
                   style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 6),
                   decoration: const InputDecoration(hintText: '— — — — — —', labelText: 'Code OTP', prefixIcon: Icon(Icons.sms_outlined), counterText: ''),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Code envoyé par $_sentVia au ${phoneCtrl.text}.',
+                  style: const TextStyle(color: AppColors.textSoft, fontSize: 12),
+                  textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: 18),
                 _btn('Vérifier le code', _verifyOtp),

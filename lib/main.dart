@@ -9,8 +9,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'core/theme/mbongo_theme.dart';
+import 'features/wallet/presentation/wallet_notifier.dart';
 import 'firebase_options.dart';
 import 'providers/pending_tab_provider.dart';
+
+// Container partagé entre main (FCM) et ProviderScope
+final _container = ProviderContainer();
 
 final _localNotifications = FlutterLocalNotificationsPlugin();
 
@@ -81,6 +85,12 @@ Future<void> main() async {
     final notification = message.notification;
     if (notification == null) return;
     final type = message.data['type'] as String? ?? '';
+
+    // Refresh automatique du solde wallet sur les notifs transactionnelles
+    if (walletRefreshFcmTypes.contains(type)) {
+      _container.read(walletFcmRefreshProvider.notifier).state++;
+    }
+
     _localNotifications.show(
       notification.hashCode,
       notification.title ?? 'MBONGO',
@@ -109,7 +119,7 @@ Future<void> main() async {
     );
   });
 
-  runApp(const ProviderScope(child: MbongoApp()));
+  runApp(UncontrolledProviderScope(container: _container, child: const MbongoApp()));
 }
 
 class MbongoApp extends ConsumerWidget {

@@ -6,15 +6,32 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/wallet_repository.dart';
 import '../domain/wallet_state.dart';
 
+// Incrémenté par le handler FCM quand une notif de crédit/débit arrive.
+// WalletNotifier le surveille via ref.watch → refresh automatique.
+final walletFcmRefreshProvider = StateProvider<int>((ref) => 0);
+
 final walletProvider = AsyncNotifierProvider<WalletNotifier, WalletData?>(
   WalletNotifier.new,
 );
 
 const _cacheKey = 'mbongo_wallet_cache';
 
+// Types FCM qui déclenchent un refresh du solde
+const walletRefreshFcmTypes = {
+  'DEPOSIT_SUCCESS',
+  'TRANSFER_RECEIVED',
+  'TRANSFER_SUCCESS',
+  'WITHDRAWAL_SUCCESS',
+  'AIRTIME_SUCCESS',
+  'KYC_APPROVED',
+};
+
 class WalletNotifier extends AsyncNotifier<WalletData?> {
   @override
   Future<WalletData?> build() async {
+    // Surveille le trigger FCM — rebuilde quand incrémenté
+    ref.watch(walletFcmRefreshProvider);
+
     try {
       final data = await ref
           .read(walletRepositoryProvider)

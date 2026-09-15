@@ -402,6 +402,7 @@ class _PaySheet extends ConsumerStatefulWidget {
 class _PaySheetState extends ConsumerState<_PaySheet> {
   final _amountCtrl = TextEditingController();
   String _method = 'Appareil';
+  String _currency = 'CDF';
   bool _loading = false;
   bool _paid = false;
   String? _error;
@@ -432,7 +433,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
       rows: [
         ConfirmRow(label: 'Marchand', value: name),
         ConfirmRow(label: 'Méthode', value: _method),
-        ConfirmRow(label: 'Montant', value: '${_amountCtrl.text.trim()} CDF', bold: true, valueColor: const Color(0xFFD4A843)),
+        ConfirmRow(label: 'Montant', value: '${_amountCtrl.text.trim()} $_currency', bold: true, valueColor: const Color(0xFFD4A843)),
       ],
     );
     if (!mounted || !confirmed) return;
@@ -448,6 +449,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
         'merchant': (widget.merchant['name'] ?? '').toString(),
         'merchantId': (widget.merchant['id'] ?? '').toString(),
         'amount': amount,
+        'currency': _currency,
         'method': _method,
         'location': (widget.merchant['location'] ?? '').toString(),
       });
@@ -509,7 +511,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
         ),
         const SizedBox(height: 6),
         Text(
-          'CDF ${_fmt(amount)} debite vers $name',
+          '$_currency ${_currency == 'USD' ? amount.toStringAsFixed(2) : _fmt(amount)} débité vers $name',
           textAlign: TextAlign.center,
           style: const TextStyle(
               color: AppColors.textSoft,
@@ -568,6 +570,31 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
           ],
         ),
         const SizedBox(height: 18),
+        // Sélecteur CDF / USD
+        Row(
+          children: [
+            Text('Devise :', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w700, fontSize: 13)),
+            const SizedBox(width: 12),
+            ...['CDF', 'USD'].map((c) {
+              final sel = _currency == c;
+              return GestureDetector(
+                onTap: () => setState(() { _currency = c; _error = null; }),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  margin: const EdgeInsets.only(right: 8),
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: sel ? palette.accent : Colors.transparent,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: sel ? palette.accent : AppColors.border, width: 1.5),
+                  ),
+                  child: Text(c, style: TextStyle(color: sel ? Colors.white : AppColors.textSoft, fontWeight: FontWeight.w800, fontSize: 13)),
+                ),
+              );
+            }),
+          ],
+        ),
+        const SizedBox(height: 14),
         TextField(
           controller: _amountCtrl,
           keyboardType: TextInputType.number,
@@ -576,7 +603,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
               fontSize: 18,
               fontWeight: FontWeight.w800),
           decoration: InputDecoration(
-            hintText: 'Montant (CDF)',
+            hintText: 'Montant ($_currency)',
             hintStyle: const TextStyle(color: AppColors.textSoft),
             prefixIcon:
                 Icon(Icons.payments_rounded, color: palette.accent),

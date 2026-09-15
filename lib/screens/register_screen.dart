@@ -1616,10 +1616,12 @@ class _KycCameraCaptureScreenState extends State<_KycCameraCaptureScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
+      extendBodyBehindAppBar: true,
       appBar: AppBar(
-        backgroundColor: Colors.black,
+        backgroundColor: Colors.transparent,
+        elevation: 0,
         foregroundColor: Colors.white,
-        title: Text(widget.title, style: const TextStyle(color: Colors.white)),
+        title: Text(widget.title, style: const TextStyle(color: Colors.white, shadows: [Shadow(blurRadius: 4)])),
       ),
       body: FutureBuilder<void>(
         future: _initializing,
@@ -1639,7 +1641,33 @@ class _KycCameraCaptureScreenState extends State<_KycCameraCaptureScreen> {
           return Stack(
             alignment: Alignment.bottomCenter,
             children: [
-              Positioned.fill(child: camera.CameraPreview(ctrl)),
+              // Plein écran : scale cover en contournant l'AspectRatio interne de CameraPreview
+              Positioned.fill(
+                child: Builder(builder: (context) {
+                  final size = MediaQuery.of(context).size;
+                  // previewSize est en orientation paysage (capteur natif) — on inverse pour portrait
+                  final double pw = ctrl.value.previewSize?.height ?? size.width;
+                  final double ph = ctrl.value.previewSize?.width ?? size.height;
+                  final double scaleX = size.width / pw;
+                  final double scaleY = size.height / ph;
+                  final double scale = scaleX > scaleY ? scaleX : scaleY;
+                  return ClipRect(
+                    child: OverflowBox(
+                      alignment: Alignment.center,
+                      minWidth: 0, maxWidth: double.infinity,
+                      minHeight: 0, maxHeight: double.infinity,
+                      child: Transform.scale(
+                        scale: scale,
+                        child: SizedBox(
+                          width: pw,
+                          height: ph,
+                          child: camera.CameraPreview(ctrl),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 36),
                 child: GestureDetector(

@@ -441,16 +441,23 @@ export class TransactionsService {
     });
 
     // Appel API CinetPay pour créer la session de paiement
-    const checkout = await this.cinetpay!.initiateCheckout({
-      transactionId: cinetpayTxId,
-      amount: body.amount,
-      currency,
-      description,
-      customerName: user.name?.split(' ')[0],
-      customerSurname: user.name?.split(' ').slice(1).join(' ') || user.name,
-      customerPhone: user.phone,
-      customerEmail: user.email ?? undefined,
-    });
+    let checkout: Awaited<ReturnType<typeof this.cinetpay.initiateCheckout>>;
+    try {
+      checkout = await this.cinetpay!.initiateCheckout({
+        transactionId: cinetpayTxId,
+        amount: body.amount,
+        currency,
+        description,
+        customerName: user.name?.split(' ')[0],
+        customerSurname: user.name?.split(' ').slice(1).join(' ') || user.name,
+        customerPhone: user.phone,
+        customerEmail: user.email ?? undefined,
+      });
+    } catch (err) {
+      // Annuler la transaction PENDING si CinetPay refuse
+      await this.prisma.transaction.delete({ where: { id: tx.id } }).catch(() => {});
+      throw err;
+    }
 
     // Stocke le notifyToken pour validation ultérieure du webhook
     if (checkout.notifyToken) {

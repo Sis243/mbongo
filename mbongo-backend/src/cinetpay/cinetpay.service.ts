@@ -1,4 +1,4 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 
 export interface CinetpayCheckoutResult {
   paymentUrl: string;
@@ -75,24 +75,33 @@ export class CinetpayService {
       body: JSON.stringify(body),
     });
 
-    const json = (await resp.json()) as {
-      code: number;
-      status: string;
-      payment_url?: string;
-      payment_token?: string;
-      notify_token?: string;
-    };
+    let json: Record<string, unknown>;
+    try {
+      json = (await resp.json()) as Record<string, unknown>;
+    } catch {
+      const raw = await resp.text().catch(() => '(unreadable)');
+      this.logger.error(`[CINETPAY] Réponse non-JSON (HTTP ${resp.status}): ${raw}`);
+      throw new BadRequestException(`CinetPay: réponse invalide (HTTP ${resp.status})`);
+    }
 
-    if (json.code !== 200 || !json.payment_url) {
-      this.logger.error(`[CINETPAY] Checkout échoué: code=${json.code} status=${json.status}`);
-      throw new Error(`CinetPay: ${json.status ?? 'Erreur inconnue'}`);
+    this.logger.log(`[CINETPAY] Réponse checkout: ${JSON.stringify(json)}`);
+
+    const code = json['code'] as number | undefined;
+    const paymentUrl = (json['payment_url'] ?? json['data']?.['payment_url']) as string | undefined;
+    const paymentToken = (json['payment_token'] ?? json['data']?.['payment_token'] ?? '') as string;
+    const notifyToken = (json['notify_token'] ?? json['data']?.['notify_token'] ?? '') as string;
+
+    if (!paymentUrl) {
+      const statusMsg = (json['status'] ?? json['message'] ?? `code=${code}`) as string;
+      this.logger.error(`[CINETPAY] Checkout échoué: ${JSON.stringify(json)}`);
+      throw new BadRequestException(`CinetPay: ${statusMsg}`);
     }
 
     this.logger.log(`[CINETPAY] Checkout créé: ${params.transactionId}`);
     return {
-      paymentUrl: json.payment_url,
-      paymentToken: json.payment_token ?? '',
-      notifyToken: json.notify_token ?? '',
+      paymentUrl,
+      paymentToken,
+      notifyToken,
     };
   }
 

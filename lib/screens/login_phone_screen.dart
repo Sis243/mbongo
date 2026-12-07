@@ -86,10 +86,10 @@ class _LoginPhoneScreenState extends ConsumerState<LoginPhoneScreen> {
       if (!mounted) return;
 
       String? bannerMsg;
-      if (via == 'email') {
-        bannerMsg = 'Code envoyé par email.';
+      if (via == 'sms') {
+        bannerMsg = 'Code envoyé par SMS.';
       } else if (!sent || via == 'none') {
-        bannerMsg = 'SMS indisponible — contactez le support Mbongo avec votre numéro.';
+        bannerMsg = 'SMS indisponible. Réessayez plus tard.';
       }
 
       if (bannerMsg != null) {
@@ -97,7 +97,7 @@ class _LoginPhoneScreenState extends ConsumerState<LoginPhoneScreen> {
           SnackBar(
             content: Text(bannerMsg),
             duration: const Duration(seconds: 5),
-            backgroundColor: via == 'email' ? Colors.green.shade700 : Colors.orange.shade800,
+            backgroundColor: via == 'sms' ? Colors.green.shade700 : Colors.orange.shade800,
           ),
         );
       }

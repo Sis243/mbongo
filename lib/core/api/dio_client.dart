@@ -28,7 +28,7 @@ class DioClient {
   late final Dio _dio;
   late final Dio _refreshDio;
 
-  DioClient(this._storage) {
+  DioClient(this._storage, {HttpClientAdapter? adapter}) {
     final base = _resolveBaseUrl();
 
     _dio = Dio(BaseOptions(
@@ -47,21 +47,37 @@ class DioClient {
       },
     ));
 
+    if (adapter != null) {
+      _dio.httpClientAdapter = adapter;
+      _refreshDio.httpClientAdapter = adapter;
+    }
     _dio.interceptors.add(_AuthInterceptor(_storage, _dio, _refreshDio));
     _dio.interceptors.add(_RetryInterceptor(_dio));
     if (kDebugMode) {
-      _dio.interceptors.add(LogInterceptor(
-        requestBody: true,
-        responseBody: true,
-        error: true,
-        logPrint: (o) => debugPrint(o.toString()),
-      ));
+      _dio.interceptors.add(InterceptorsWrapper(onError: (error, handler) {
+        debugPrint(
+            'MBONGO HTTP error: ${error.response?.statusCode ?? "network"}');
+        handler.next(error);
+      }));
     }
   }
 
   static String _resolveBaseUrl() {
+    const environment =
+        String.fromEnvironment('MBONGO_ENVIRONMENT', defaultValue: 'recette');
     const env = String.fromEnvironment('MBONGO_API_BASE_URL');
-    if (env.isNotEmpty) return env;
+    if (!['development', 'recette', 'production'].contains(environment)) {
+      throw StateError('Environnement Mbongo invalide.');
+    }
+    if (environment == 'production' && env.isEmpty) {
+      throw StateError('Définissez l’adresse HTTPS du serveur de production.');
+    }
+    if (env.isNotEmpty) {
+      if (!kDebugMode && Uri.tryParse(env)?.scheme != 'https') {
+        throw StateError('L’API MBONGO doit utiliser HTTPS.');
+      }
+      return env;
+    }
     return 'https://mbongo-backend.vercel.app';
   }
 
@@ -200,8 +216,8 @@ class _AuthInterceptor extends Interceptor {
       return;
     }
     try {
-      final token = await _storage.getAccessToken()
-          .timeout(const Duration(seconds: 4));
+      final token =
+          await _storage.getAccessToken().timeout(const Duration(seconds: 4));
       if (token != null && token.isNotEmpty) {
         options.headers['Authorization'] = 'Bearer $token';
       }
@@ -214,7 +230,9 @@ class _AuthInterceptor extends Interceptor {
     DioException err,
     ErrorInterceptorHandler handler,
   ) async {
-    if (err.response?.statusCode != 401) {
+    if (err.response?.statusCode != 401 ||
+        err.requestOptions.extra['skipAuth'] == true ||
+        err.requestOptions.extra['_sessionRetried'] == true) {
       handler.next(err);
       return;
     }
@@ -228,18 +246,23 @@ class _AuthInterceptor extends Interceptor {
     try {
       final refreshToken = await _storage.getRefreshToken();
       if (refreshToken == null || refreshToken.isEmpty) {
-        await _storage.clearSession();
-        DioClient._sessionExpiredCtrl.add(null);
-        handler.next(err);
-        return;
+        throw StateError('Aucune session à renouveler');
       }
 
       final resp = await _refreshDio.post<dynamic>(
         '/auth/refresh',
         data: {'refreshToken': refreshToken},
       );
-      final newToken = (resp.data as Map)['accessToken'] as String;
-      await _storage.saveAccessToken(newToken);
+      final payload = Map<String, dynamic>.from(resp.data as Map);
+      final tokens =
+          Map<String, dynamic>.from((payload['tokens'] ?? payload) as Map);
+      final newToken = tokens['accessToken'] as String;
+      final newRefreshToken = tokens['refreshToken'] as String;
+      if (newToken.isEmpty || newRefreshToken.isEmpty) {
+        throw const FormatException('Réponse de renouvellement invalide');
+      }
+      await _storage.saveTokens(
+          accessToken: newToken, refreshToken: newRefreshToken);
 
       handler.resolve(await _retry(err.requestOptions, newToken));
       for (final p in _queue) {
@@ -264,6 +287,7 @@ class _AuthInterceptor extends Interceptor {
 
   Future<Response<dynamic>> _retry(RequestOptions opts, String token) {
     opts.headers['Authorization'] = 'Bearer $token';
+    opts.extra['_sessionRetried'] = true;
     return _dio.fetch<dynamic>(opts);
   }
 }
@@ -277,15 +301,21 @@ class _RetryInterceptor extends Interceptor {
   _RetryInterceptor(this._dio);
 
   @override
-  Future<void> onError(DioException err, ErrorInterceptorHandler handler) async {
+  Future<void> onError(
+      DioException err, ErrorInterceptorHandler handler) async {
     final opts = err.requestOptions;
     final retries = (opts.extra['_retryCount'] as int?) ?? 0;
 
-    final shouldRetry = retries < _maxRetries &&
-        (err.type == DioExceptionType.connectionError ||
-            err.type == DioExceptionType.connectionTimeout ||
-            err.type == DioExceptionType.receiveTimeout ||
-            (err.response?.statusCode != null && err.response!.statusCode! >= 500));
+    // Replaying a payment after a timeout can debit twice. Automatic retries
+    // are restricted to reads; mutations need server-side idempotency first.
+    final shouldRetry =
+        ['GET', 'HEAD', 'OPTIONS'].contains(opts.method.toUpperCase()) &&
+            retries < _maxRetries &&
+            (err.type == DioExceptionType.connectionError ||
+                err.type == DioExceptionType.connectionTimeout ||
+                err.type == DioExceptionType.receiveTimeout ||
+                (err.response?.statusCode != null &&
+                    err.response!.statusCode! >= 500));
 
     if (!shouldRetry) {
       handler.next(err);

@@ -4,4 +4,5 @@ export interface AdminJwtPayload {
   roles: string[];
   permissions: string[];
   type: 'admin';
+  sid: string;
 }

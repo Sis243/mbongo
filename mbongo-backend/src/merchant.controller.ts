@@ -1,10 +1,13 @@
-﻿import { Controller, Get, Param, Post, UseGuards } from '@nestjs/common';
+import type { MoneyValue } from './common/money';
+﻿import { Controller, Get, NotFoundException, Param, Post, UseGuards, Header } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { randomBytes } from 'crypto';
 import { CurrentUser } from './auth/current-user.decorator';
 import type { JwtRequestUser } from './auth/auth.types';
 import { JwtAuthGuard } from './auth/jwt-auth.guard';
+import { requireActiveUser, requireMerchant } from './common/business-access';
 import { PrismaService } from './prisma/prisma.service';
+import { readExchangeRates, referenceCurrency } from './exchange/exchange-rates';
 
 @ApiTags('Merchant')
 @ApiBearerAuth('access-token')
@@ -15,11 +18,7 @@ export class MerchantController {
 
   @Get('my-receipts')
   async getMyReceipts(@CurrentUser() user: JwtRequestUser) {
-    const u = await this.prisma.user.findUnique({ where: { id: user.userId } });
-    if (!u) return [];
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const merchant = await (this.prisma.merchant as any).findFirst({ where: { phone: u.phone } });
-    if (!merchant) return [];
+    const merchant = (await requireMerchant(this.prisma, user.userId))!;
     const receipts = await this.prisma.merchantReceipt.findMany({
       where: { merchantId: merchant.id },
       orderBy: { createdAt: 'desc' },
@@ -40,18 +39,16 @@ export class MerchantController {
 
   @Get('me')
   async getMyMerchant(@CurrentUser() user: JwtRequestUser) {
-    const u = await this.prisma.user.findUnique({ where: { id: user.userId } });
-    if (!u) return { isMerchant: false };
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const merchant = await (this.prisma.merchant as any).findFirst({ where: { phone: u.phone } });
+    const merchant = await requireMerchant(this.prisma, user.userId, true);
     if (!merchant) return { isMerchant: false };
 
     const startOfDay = new Date();
     startOfDay.setHours(0, 0, 0, 0);
 
     const [dailyAgg, recentReceipts] = await Promise.all([
-      this.prisma.merchantReceipt.aggregate({
-        where: { merchantId: merchant.id, createdAt: { gte: startOfDay } },
+      this.prisma.merchantReceipt.groupBy({
+        by: ['currency'],
+        where: { merchantId: merchant.id, status: 'SUCCESS', createdAt: { gte: startOfDay } },
         _sum: { amount: true },
         _count: true,
       }),
@@ -70,8 +67,11 @@ export class MerchantController {
       status: merchant.status,
       category: merchant.category,
       location: merchant.location,
-      dailyVolume: dailyAgg._sum?.amount ?? 0,
-      dailyCount: dailyAgg._count ?? 0,
+      // Legacy scalar explicitly remains CDF; never sum CDF and USD.
+      dailyVolume: dailyAgg.find(r => r.currency === 'CDF')?._sum.amount ?? 0,
+      dailyCurrency: 'CDF',
+      dailyVolumes: dailyAgg.map(r => ({ currency: r.currency, amount: r._sum.amount ?? 0, count: r._count })),
+      dailyCount: dailyAgg.reduce((sum, r) => sum + r._count, 0),
       recentTransactions: recentReceipts.map((r) => ({
         id: r.id,
         amount: r.amount,
@@ -85,8 +85,8 @@ export class MerchantController {
 
   @Get('api-key')
   async getApiKey(@CurrentUser() user: JwtRequestUser) {
-    const u = await this.prisma.user.findUnique({ where: { id: user.userId } });
-    if (!u) return { key: null, preview: null };
+    await requireMerchant(this.prisma, user.userId);
+    const u = await requireActiveUser(this.prisma, user.userId);
     if (!u.merchantApiKey) {
       const key = 'mbongo_live_' + randomBytes(24).toString('hex');
       const preview = key.slice(0, 20) + '••••••••••••••••••••';
@@ -101,6 +101,7 @@ export class MerchantController {
 
   @Post('api-key/regenerate')
   async regenerateApiKey(@CurrentUser() user: JwtRequestUser) {
+    await requireMerchant(this.prisma, user.userId);
     const key = 'mbongo_live_' + randomBytes(24).toString('hex');
     const preview = key.slice(0, 20) + '••••••••••••••••••••';
     await this.prisma.user.update({
@@ -111,12 +112,14 @@ export class MerchantController {
   }
 
   @Get('currencies')
+  @Header('Cache-Control', 'no-store')
   async listCurrencies() {
+    const rates = await readExchangeRates(this.prisma);
     const currencies = await this.prisma.currency.findMany({
       where: { isEnabled: true },
       orderBy: [{ isDefault: 'desc' }, { id: 'asc' }],
     });
-    return currencies.map((c) => ({
+    return currencies.map(currency => referenceCurrency(currency, rates)).map((c) => ({
       id: c.id,
       code: c.id,
       name: c.name,
@@ -130,6 +133,7 @@ export class MerchantController {
   @Get('accounts')
   async listAccounts() {
     const merchants = await this.prisma.merchant.findMany({
+      where: { status: 'ACTIVE' },
       include: { terminals: true },
       orderBy: { createdAt: 'desc' },
     });
@@ -140,13 +144,14 @@ export class MerchantController {
       location: m.location,
       status: m.status,
       terminals: m.terminals.length,
-      dailyVolume: m.dailyVolume,
     }));
   }
 
   @Get('terminals')
-  async listTerminals() {
+  async listTerminals(@CurrentUser() user: JwtRequestUser) {
+    const merchant = (await requireMerchant(this.prisma, user.userId))!;
     const terminals = await this.prisma.merchantTerminal.findMany({
+      where: { merchantId: merchant.id },
       include: { merchant: true },
       orderBy: { updatedAt: 'desc' },
     });
@@ -164,8 +169,10 @@ export class MerchantController {
   }
 
   @Get('receipts')
-  async listReceipts() {
+  async listReceipts(@CurrentUser() user: JwtRequestUser) {
+    const merchant = (await requireMerchant(this.prisma, user.userId))!;
     const receipts = await this.prisma.merchantReceipt.findMany({
+      where: { merchantId: merchant.id },
       include: { merchant: true, terminal: true },
       orderBy: { createdAt: 'desc' },
       take: 100,
@@ -174,18 +181,21 @@ export class MerchantController {
   }
 
   @Get('receipts/:id')
-  async getReceipt(@Param('id') id: string) {
-    const receipt = await this.prisma.merchantReceipt.findUnique({
-      where: { id },
+  async getReceipt(@Param('id') id: string, @CurrentUser() user: JwtRequestUser) {
+    const merchant = (await requireMerchant(this.prisma, user.userId))!;
+    const receipt = await this.prisma.merchantReceipt.findFirst({
+      where: { id, merchantId: merchant.id },
       include: { merchant: true, terminal: true },
     });
-    if (!receipt) return { found: false };
+    if (!receipt) throw new NotFoundException('Reçu introuvable');
     return this.mapReceipt(receipt);
   }
 
   @Get('roles')
-  async listRoles() {
+  async listRoles(@CurrentUser() user: JwtRequestUser) {
+    const merchant = (await requireMerchant(this.prisma, user.userId))!;
     const roles = await this.prisma.merchantRole.findMany({
+      where: { merchantId: merchant.id },
       include: { merchant: true },
       orderBy: { createdAt: 'desc' },
     });
@@ -204,7 +214,7 @@ export class MerchantController {
     merchantId: string;
     terminalId: string | null;
     method: string;
-    amount: number;
+    amount: MoneyValue;
     currency: string;
     status: string;
     location: string | null;

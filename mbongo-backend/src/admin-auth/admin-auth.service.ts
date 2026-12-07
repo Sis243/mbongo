@@ -1,6 +1,7 @@
+import { credentialVersion } from './credential-version';
 import { BadRequestException, Injectable, Optional, UnauthorizedException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
-import * as bcrypt from 'bcrypt';
+import { hashAdminPassword, verifyAdminPassword, validAdminPassword, isModernAdminPassword } from './admin-password';
 import * as speakeasy from 'speakeasy';
 import * as qrcode from 'qrcode';
 import { PrismaService } from '../prisma/prisma.service';
@@ -62,7 +63,7 @@ export class AdminAuthService {
       throw new UnauthorizedException('Compte admin inactif ou non initialise');
     }
 
-    const pinMatches = await bcrypt.compare(pin, admin.pinHash);
+    const pinMatches = await verifyAdminPassword(pin, admin.pinHash);
 
     if (!pinMatches) {
       await this.auditLogin({
@@ -76,7 +77,8 @@ export class AdminAuthService {
     }
 
     // If 2FA is enabled, require a valid TOTP code
-    if (admin.totpEnabled && admin.totpSecret) {
+    if (admin.totpEnabled) {
+      if (!admin.totpSecret) throw new UnauthorizedException('Configuration 2FA invalide. Contactez un administrateur.');
       if (!totpCode) {
         throw new UnauthorizedException('Code 2FA requis');
       }
@@ -113,6 +115,8 @@ export class AdminAuthService {
       roles,
       permissions,
       type: 'admin',
+      credentialVersion: credentialVersion(admin),
+      sid: (await this.createSession(admin.id)).id,
     };
 
     await this.auditLogin({
@@ -132,6 +136,7 @@ export class AdminAuthService {
         roles,
         permissions,
         totpEnabled: admin.totpEnabled,
+        needsPasswordChange: !isModernAdminPassword(admin.pinHash),
       },
     };
   }
@@ -150,18 +155,19 @@ export class AdminAuthService {
     });
 
     // Store secret temporarily (not enabled yet — confirmed on verify)
-    await this.prisma.adminUser.update({
-      where: { id: adminId },
+    const changed = await this.prisma.adminUser.updateMany({
+      where: { id: adminId, isActive: true, totpEnabled: false },
       data: { totpSecret: secret.base32, totpEnabled: false },
     });
+    if (changed.count !== 1) throw new BadRequestException('Configuration 2FA modifiée ; actualisez');
 
     const qrCodeUrl = await qrcode.toDataURL(otpauthUrl);
     return { secret: secret.base32, qrCodeUrl, otpauthUrl };
   }
 
-  async confirmTotp(adminId: string, token: string): Promise<{ success: true }> {
+  async confirmTotp(adminId: string, token: string) {
     const admin = await this.prisma.adminUser.findUnique({ where: { id: adminId } });
-    if (!admin || !admin.totpSecret) throw new BadRequestException('Setup 2FA non initié');
+    if (!admin || !admin.isActive || !admin.totpSecret) throw new BadRequestException('Setup 2FA non initié');
 
     const valid = speakeasy.totp.verify({
       secret: admin.totpSecret,
@@ -171,23 +177,53 @@ export class AdminAuthService {
     });
     if (!valid) throw new BadRequestException('Code invalide — scannez à nouveau le QR code');
 
-    await this.prisma.adminUser.update({
-      where: { id: adminId },
+    const changed = await this.prisma.adminUser.updateMany({
+      where: { id: adminId, isActive: true, totpEnabled: false, totpSecret: admin.totpSecret },
       data: { totpEnabled: true },
     });
-    return { success: true };
+    if (changed.count !== 1) throw new BadRequestException('Configuration 2FA modifiée ; actualisez');
+    return this.securityChanged(adminId, 'ADMIN_TOTP_ENABLED');
   }
 
-  async disableTotp(adminId: string, pin: string): Promise<{ success: true }> {
+  async disableTotp(adminId: string, pin: string, token?: string) {
     const admin = await this.prisma.adminUser.findUnique({ where: { id: adminId } });
-    if (!admin || !admin.pinHash) throw new UnauthorizedException('Admin introuvable');
+    if (!admin || !admin.isActive || !admin.pinHash) throw new UnauthorizedException('Admin introuvable');
 
-    const pinMatches = await bcrypt.compare(pin, admin.pinHash);
+    const pinMatches = await verifyAdminPassword(pin, admin.pinHash);
     if (!pinMatches) throw new UnauthorizedException('PIN incorrect');
+    if (!admin.totpEnabled || !admin.totpSecret || !token || !speakeasy.totp.verify({
+      secret: admin.totpSecret, encoding: 'base32', token, window: 1,
+    })) throw new UnauthorizedException('Code 2FA valide requis pour la désactivation');
 
-    await this.prisma.adminUser.update({
-      where: { id: adminId },
+    const changed = await this.prisma.adminUser.updateMany({
+      where: { id: adminId, isActive: true, totpEnabled: true, totpSecret: admin.totpSecret },
       data: { totpSecret: null, totpEnabled: false },
+    });
+    if (changed.count !== 1) throw new BadRequestException('Configuration 2FA modifiée ; actualisez');
+    return this.securityChanged(adminId, 'ADMIN_TOTP_DISABLED');
+  }
+
+  private async securityChanged(adminId: string, action: string) {
+    const profile = await this.getMe(adminId);
+    const current = await this.prisma.adminUser.findUniqueOrThrow({ where: { id: adminId } });
+    await this.prisma.auditLog.create({ data: { action, entityType: 'AdminAuth', entityId: adminId } });
+    return { success: true, access_token: this.jwtService.sign({
+      sub: adminId, phone: profile.phone, roles: profile.roles, permissions: profile.permissions,
+      type: 'admin', credentialVersion: credentialVersion(current),
+      sid: (await this.createSession(adminId)).id,
+    }) };
+  }
+
+  private createSession(adminId: string) {
+    return this.prisma.adminSession.create({ data: {
+      adminId, expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000),
+    } });
+  }
+
+  async logout(adminId: string, sessionId: string) {
+    await this.prisma.adminSession.updateMany({
+      where: { id: sessionId, adminId, revokedAt: null },
+      data: { revokedAt: new Date() },
     });
     return { success: true };
   }
@@ -231,18 +267,20 @@ export class AdminAuthService {
       email: admin.email,
       roles,
       permissions,
+      totpEnabled: admin.totpEnabled,
+        needsPasswordChange: !isModernAdminPassword(admin.pinHash),
     };
   }
 
   async forgotPin(phone: string): Promise<{ sent: boolean }> {
     const admin = await this.prisma.adminUser.findUnique({ where: { phone: phone.trim() } });
 
-    if (!admin || !admin.isActive || !admin.email) {
+    if (!admin || !admin.isActive || !admin.email || !this.brevo) {
       return { sent: false };
     }
 
     const resetToken = this.jwtService.sign(
-      { sub: admin.id, type: 'admin-pin-reset' },
+      { sub: admin.id, type: 'admin-pin-reset', credentialVersion: credentialVersion(admin) },
       { expiresIn: '15m' },
     );
 
@@ -261,9 +299,9 @@ export class AdminAuthService {
   }
 
   async resetPin(token: string, newPin: string): Promise<{ success: true }> {
-    let payload: { sub: string; type: string };
+    let payload: { sub: string; type: string; credentialVersion: string };
     try {
-      payload = this.jwtService.verify(token) as { sub: string; type: string };
+      payload = this.jwtService.verify(token) as { sub: string; type: string; credentialVersion: string };
     } catch {
       throw new UnauthorizedException('Lien de réinitialisation invalide ou expiré');
     }
@@ -277,8 +315,11 @@ export class AdminAuthService {
       throw new UnauthorizedException('Compte admin introuvable ou inactif');
     }
 
-    const pinHash = await bcrypt.hash(newPin, 10);
-    await this.prisma.adminUser.update({ where: { id: admin.id }, data: { pinHash } });
+    if (payload.credentialVersion !== credentialVersion(admin)) throw new UnauthorizedException('Lien déjà utilisé ou révoqué');
+    if (!validAdminPassword(newPin)) throw new BadRequestException('Utilisez un mot de passe de 8 à 128 caractères.');
+    const pinHash = await hashAdminPassword(newPin);
+    const changed = await this.prisma.adminUser.updateMany({ where: { id: admin.id, isActive: true, pinHash: admin.pinHash, totpEnabled: admin.totpEnabled, totpSecret: admin.totpSecret }, data: { pinHash } });
+    if (changed.count !== 1) throw new UnauthorizedException('Lien déjà utilisé ou révoqué');
 
     await this.prisma.auditLog.create({
       data: {

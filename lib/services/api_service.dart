@@ -1,4 +1,5 @@
 import 'dart:io' show File;
+import 'package:flutter/foundation.dart';
 
 import '../core/api/dio_client.dart';
 import '../core/storage/app_storage.dart';
@@ -8,9 +9,13 @@ export '../core/api/dio_client.dart' show ApiException;
 // Static facade over DioClient — tous les appels passent par Dio
 // avec token refresh automatique et retry sur 5xx.
 class ApiService {
-  static final DioClient _client = DioClient(AppStorage());
+  static DioClient _client = DioClient(AppStorage());
 
-  static Stream<void> get sessionExpiredStream => DioClient.sessionExpiredStream;
+  @visibleForTesting
+  static void setClientForTesting(DioClient client) => _client = client;
+
+  static Stream<void> get sessionExpiredStream =>
+      DioClient.sessionExpiredStream;
 
   // ── Auth (sans token) ────────────────────────────────────────────────────
 
@@ -24,28 +29,45 @@ class ApiService {
     required String name,
     required String phone,
     required String pin,
+    required String otpCode,
+    String? email,
   }) =>
-      _client.post('/auth/register', {'name': name, 'phone': phone, 'pin': pin}, auth: false);
+      _client.post('/auth/register', {'name': name, 'phone': phone, 'pin': pin, 'otpCode': otpCode, if (email != null && email.isNotEmpty) 'email': email},
+          auth: false);
 
-  static Future<Map<String, dynamic>> requestOtp(String phone, {String purpose = 'login', String? email, String? name}) {
+  static Future<Map<String, dynamic>> requestOtp(String phone,
+      {String purpose = 'login', String? email, String? name}) async {
     final body = <String, dynamic>{'phone': phone, 'purpose': purpose};
     if (email != null && email.isNotEmpty) body['email'] = email;
     if (name != null && name.isNotEmpty) body['name'] = name;
-    return _client.post('/otp/request', body, auth: false);
+    final delivery = await _client.post('/otp/request', body, auth: false);
+    if (delivery['sent'] != true) {
+      throw const ApiException(
+          'Envoi du code impossible. Réessayez plus tard ou contactez le support MBONGO.');
+    }
+    return delivery;
   }
 
-  static Future<Map<String, dynamic>> verifyOtp(String phone, String code, {String purpose = 'login'}) =>
-      _client.post('/otp/verify', {'phone': phone, 'code': code, 'purpose': purpose}, auth: false);
+  static Future<Map<String, dynamic>> verifyOtp(String phone, String code,
+          {String purpose = 'login', String? email}) =>
+      _client.post(
+          '/otp/verify', {'phone': phone, 'code': code, 'purpose': purpose, if (email != null) 'email': email},
+          auth: false);
 
   static Future<Map<String, dynamic>> loginWithOtp(String phone, String code) =>
-      _client.post('/auth/login-otp', {'phone': phone, 'code': code}, auth: false);
+      _client.post('/auth/login-otp', {'phone': phone, 'code': code},
+          auth: false);
 
-  static Future<Map<String, dynamic>> resetPin(String phone, String code, String newPin) =>
-      _client.post('/auth/reset-pin', {'phone': phone, 'code': code, 'newPin': newPin}, auth: false);
+  static Future<Map<String, dynamic>> resetPin(
+          String phone, String code, String newPin) =>
+      _client.post(
+          '/auth/reset-pin', {'phone': phone, 'code': code, 'newPin': newPin},
+          auth: false);
 
   // ── User ─────────────────────────────────────────────────────────────────
 
-  static Future<Map<String, dynamic>> getUser(String userId) => _client.get('/users/me');
+  static Future<Map<String, dynamic>> getUser(String userId) =>
+      _client.get('/users/me');
 
   static Future<Map<String, dynamic>> getKycStatus() => _client.get('/kyc/me');
 
@@ -63,25 +85,22 @@ class ApiService {
 
   // ── App version ──────────────────────────────────────────────────────────
 
-  static Future<Map<String, dynamic>> getAppVersion() async {
-    try {
-      return await _client.get('/app/version');
-    } catch (_) {
-      return {};
-    }
-  }
+  static Future<Map<String, dynamic>> getAppVersion() =>
+      _client.get('/app/version');
 
   // ── Wallet & transactions ────────────────────────────────────────────────
 
   static Future<Map<String, dynamic>> getWalletSummary(String userId) =>
       _client.get('/wallet/me');
 
-  static Future<List<Map<String, dynamic>>> getWalletLedger(String userId) async {
+  static Future<List<Map<String, dynamic>>> getWalletLedger(
+      String userId) async {
     final r = await _client.get('/wallet/me/ledger');
     return _toList(r['data']);
   }
 
-  static Future<List<Map<String, dynamic>>> getTransactions(String userId) async {
+  static Future<List<Map<String, dynamic>>> getTransactions(
+      String userId) async {
     final r = await _client.get('/transactions');
     return _toList(r['data']);
   }
@@ -185,25 +204,19 @@ class ApiService {
       });
 
   static Future<Map<String, dynamic>> payMerchant({
-    required String userId,
-    required String merchant,
+    required String merchantId,
     required double amount,
-    required String method,
-    String? terminalLabel,
-    String? location,
-    String? idempotencyKey,
-  }) =>
-      _client.post('/transactions/merchant-pay', {
-        'userId': userId,
-        'merchant': merchant,
-        'amount': amount,
-        'method': method,
-        'terminalLabel': terminalLabel,
-        'location': location,
-        'idempotencyKey': idempotencyKey,
-      });
+    required double expectedFee,
+    required String idempotencyKey,
+    String method = 'WALLET',
+    String currency = 'CDF',
+  }) => _client.post('/transactions/merchant-pay', {
+    'merchantId': merchantId, 'amount': amount, 'expectedFee': expectedFee,
+    'idempotencyKey': idempotencyKey, 'method': method, 'currency': currency,
+  });
 
-  static Future<Map<String, dynamic>> getBillPayMethods() => _client.get('/bill-pay/methods');
+  static Future<Map<String, dynamic>> getBillPayMethods() =>
+      _client.get('/bill-pay/methods');
 
   static Future<Map<String, dynamic>> payBill({
     required String methodId,
@@ -244,7 +257,9 @@ class ApiService {
         if (backExists) backFile,
         if (selfieExists) selfieFile,
       ]) {
-        total += await f.length();
+        final bytes = await f.length();
+        if (bytes > 2 * 1024 * 1024) throw const ApiException('Chaque pièce KYC doit faire au maximum 2 Mo.');
+        total += bytes;
       }
       if (total > maxTotalBytes) {
         throw const ApiException(
@@ -273,7 +288,8 @@ class ApiService {
 
   // ── Virtual cards ────────────────────────────────────────────────────────
 
-  static Future<List<Map<String, dynamic>>> getVirtualCards(String userId) async {
+  static Future<List<Map<String, dynamic>>> getVirtualCards(
+      String userId) async {
     final r = await _client.get('/cards/me');
     return _toList(r['data']);
   }
@@ -284,7 +300,12 @@ class ApiService {
     required String currency,
     required String brand,
   }) =>
-      _client.post('/cards', {'userId': userId, 'holderName': holderName, 'currency': currency, 'brand': brand});
+      _client.post('/cards', {
+        'userId': userId,
+        'holderName': holderName,
+        'currency': currency,
+        'brand': brand
+      });
 
   static Future<Map<String, dynamic>> topupVirtualCard({
     required String userId,
@@ -292,7 +313,11 @@ class ApiService {
     required double amount,
     String? idempotencyKey,
   }) =>
-      _client.post('/cards/$cardId/topup', {'userId': userId, 'amount': amount, 'idempotencyKey': idempotencyKey});
+      _client.post('/cards/$cardId/topup', {
+        'userId': userId,
+        'amount': amount,
+        'idempotencyKey': idempotencyKey
+      });
 
   static Future<Map<String, dynamic>> toggleVirtualCardStatus({
     required String userId,
@@ -338,9 +363,11 @@ class ApiService {
 
   // ── Core Banking ─────────────────────────────────────────────────────────
 
-  static Future<Map<String, dynamic>> lookupBankAccount(String accountNumber) async {
+  static Future<Map<String, dynamic>> lookupBankAccount(
+      String accountNumber) async {
     try {
-      return await _client.get('/bank/lookup?accountNumber=${Uri.encodeComponent(accountNumber)}');
+      return await _client.get(
+          '/bank/lookup?accountNumber=${Uri.encodeComponent(accountNumber)}');
     } catch (_) {
       return {'exists': false};
     }
@@ -358,19 +385,22 @@ class ApiService {
     }
   }
 
-  static Future<void> unlinkBankAccount(String id) => _client.delete('/bank/linked/$id');
+  static Future<void> unlinkBankAccount(String id) =>
+      _client.delete('/bank/linked/$id');
 
   static Future<Map<String, dynamic>> walletToAccount({
     required String accountId,
     required double amount,
   }) =>
-      _client.post('/transactions/wallet-to-account', {'accountId': accountId, 'amount': amount});
+      _client.post('/transactions/wallet-to-account',
+          {'accountId': accountId, 'amount': amount});
 
   static Future<Map<String, dynamic>> accountToWallet({
     required String accountId,
     required double amount,
   }) =>
-      _client.post('/transactions/account-to-wallet', {'accountId': accountId, 'amount': amount});
+      _client.post('/transactions/account-to-wallet',
+          {'accountId': accountId, 'amount': amount});
 
   // ── Support tickets ──────────────────────────────────────────────────────────
 
@@ -378,7 +408,8 @@ class ApiService {
     required String subject,
     required String message,
   }) =>
-      _client.post('/support/tickets', {'subject': subject, 'message': message});
+      _client
+          .post('/support/tickets', {'subject': subject, 'message': message});
 
   static Future<Map<String, dynamic>> getSupportTickets({int page = 1}) =>
       _client.get('/support/tickets?page=$page');
@@ -386,7 +417,8 @@ class ApiService {
   static Future<Map<String, dynamic>> getSupportTicket(String id) =>
       _client.get('/support/tickets/$id');
 
-  static Future<Map<String, dynamic>> addSupportMessage(String ticketId, String content) =>
+  static Future<Map<String, dynamic>> addSupportMessage(
+          String ticketId, String content) =>
       _client.post('/support/tickets/$ticketId/messages', {'content': content});
 
   static Future<void> closeSupportTicket(String id) =>

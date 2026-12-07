@@ -6,7 +6,9 @@
 		<true/>
 		<key>CFBundleDevelopmentRegion</key>
 		<string>$(DEVELOPMENT_LANGUAGE)</string>
-		<key>CFBundleDisplayName</key>
+		<key>FlutterDeepLinkingEnabled</key><true/>
+        <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>app.mbongo.pay</string><key>CFBundleURLSchemes</key><array><string>mbongo</string></array></dict></array>
+        <key>CFBundleDisplayName</key>
 		<string>Mbongo</string>
 		<key>CFBundleExecutable</key>
 		<string>$(EXECUTABLE_NAME)</string>

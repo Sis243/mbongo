@@ -11,6 +11,7 @@ import '../../features/wallet/data/wallet_repository.dart';
 import '../../features/wallet/presentation/wallet_notifier.dart';
 import '../../models/account_model.dart';
 import '../../models/cash_agent_option.dart';
+import '../../widgets/common/cash_agent_search.dart';
 import '../../services/kyc_guard_service.dart';
 import '../../widgets/cards/wallet_card.dart';
 import '../../widgets/common/kyc_action_banner.dart';
@@ -21,9 +22,13 @@ import 'withdraw_success_screen.dart';
 import '../withdrawal_code/withdrawal_code_screen.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
 import '../../widgets/common/transaction_confirm_sheet.dart';
+import '../../widgets/wallet/withdraw_portfolio_picker.dart';
 
 class WithdrawScreen extends ConsumerStatefulWidget {
-  const WithdrawScreen({super.key});
+  final String? initialAgentPhone;
+  final String? initialCurrency;
+  const WithdrawScreen(
+      {super.key, this.initialAgentPhone, this.initialCurrency});
 
   @override
   ConsumerState<WithdrawScreen> createState() => _WithdrawScreenState();
@@ -31,6 +36,7 @@ class WithdrawScreen extends ConsumerStatefulWidget {
 
 class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
   int modeIndex = 0;
+  String? _selectedCurrency;
 
   final amountController = TextEditingController();
   final phoneController = TextEditingController();
@@ -49,13 +55,18 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
     "Orange Money",
     "Airtel Money",
     "AfriMoney",
-    "Guichet",
-    "DAB",
+    "Agent",
+    "ATM",
   ];
 
   @override
   void initState() {
     super.initState();
+    if (['CDF', 'USD'].contains(widget.initialCurrency)) {
+      _selectedCurrency = widget.initialCurrency;
+    }
+    if (_selectedCurrency == 'USD') modeIndex = modes.indexOf('Agent');
+    if (widget.initialAgentPhone != null) modeIndex = modes.indexOf("Agent");
     _loadKycAccess();
     _loadCashAgents();
   }
@@ -106,7 +117,8 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
     });
 
     try {
-      final response = await ref.read(walletRepositoryProvider).fetchCashAgents();
+      final response =
+          await ref.read(walletRepositoryProvider).fetchCashAgents();
       final agents = response
           .map(CashAgentOption.fromJson)
           .where((agent) => agent.id.isNotEmpty && agent.name.isNotEmpty)
@@ -115,7 +127,11 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
       if (!mounted) return;
       setState(() {
         _cashAgents = agents;
-        _selectedCashAgent = agents.isEmpty ? null : agents.first;
+        _selectedCashAgent = widget.initialAgentPhone == null
+            ? null
+            : agents
+                .where((agent) => agent.phone == widget.initialAgentPhone)
+                .firstOrNull;
       });
     } on ApiException catch (error) {
       if (!mounted) return;
@@ -135,22 +151,55 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
       _toast(_kycAccess.message);
       return;
     }
-
-    // DAB = generate a cardless withdrawal code (sent via SMS + email)
-    if (modes[modeIndex] == 'DAB') {
-      final amount = double.tryParse(amountController.text.trim().replaceAll(',', '.'));
-      if (!mounted) return;
-      await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => WithdrawalCodeScreen(initialAmount: amount)),
-      );
+    final currency = _selectedCurrency;
+    final balance = currency == null
+        ? null
+        : ref.read(walletProvider).valueOrNull?.balanceFor(currency);
+    if (currency == null || balance == null) {
+      _toast('Choisissez un portefeuille disponible : CDF ou USD.');
       return;
     }
 
-    final walletData = ref.read(walletProvider).valueOrNull;
-    final currency = walletData?.currency ?? 'CDF';
-    final amount =
-        double.tryParse(amountController.text.trim().replaceAll(",", "."));
+    if (modes[modeIndex] == 'ATM') {
+      _toast(
+          'Le retrait ATM sera disponible après la connexion des distributeurs partenaires.');
+      return;
+    }
+    if (_isMobileMoney) {
+      _toast(
+          'Le retrait vers Mobile Money n’est pas encore connecté. Choisissez un agent Mbongo habilité pour un retrait par code.');
+      return;
+    }
+    if (modes[modeIndex] == 'Agent') {
+      final agent = _selectedCashAgent;
+      final amount = Money.parse(amountController.text);
+      if (agent == null) {
+        _toast('Recherchez puis sélectionnez votre agent enregistré.');
+        return;
+      }
+      if (amount == null) {
+        _toast('Saisissez un montant valide, avec deux décimales maximum.');
+        return;
+      }
+      if (amount > balance) {
+        _toast('Solde insuffisant sur le portefeuille $currency.');
+        return;
+      }
+      await Navigator.push(
+          context,
+          MaterialPageRoute(
+              builder: (_) => WithdrawalCodeScreen(
+                  initialAmount: amount, currency: currency, agent: agent)));
+      if (mounted) await ref.read(walletProvider.notifier).refresh();
+      return;
+    }
+
+    if (currency == 'USD') {
+      _toast(
+          'Le retrait USD par Mobile Money n’est pas connecté. Choisissez un agent habilité.');
+      return;
+    }
+    final amount = Money.parse(amountController.text);
 
     if (amount == null || amount <= 0) {
       _toast("Veuillez entrer un montant valide.");
@@ -162,7 +211,7 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
       return;
     }
 
-    if (modes[modeIndex] == "Guichet" && _selectedCashAgent == null) {
+    if (modes[modeIndex] == "Agent" && _selectedCashAgent == null) {
       _toast("Veuillez choisir un agent cash actif.");
       return;
     }
@@ -179,11 +228,24 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
       icon: Icons.payments_rounded,
       rows: [
         ConfirmRow(label: 'Canal', value: modes[modeIndex]),
-        ConfirmRow(label: 'Montant retiré', value: '${amountController.text.trim()} CDF', bold: true, valueColor: const Color(0xFFD4A843)),
-        if (feeWithdraw > 0) ConfirmRow(label: 'Frais (1%)', value: 'CDF ${feeWithdraw.toStringAsFixed(2)}', valueColor: const Color(0xFFFF9800)),
-        if (feeWithdraw > 0) ConfirmRow(label: 'Total débité', value: 'CDF ${totalWithdraw.toStringAsFixed(2)}', bold: true),
-        if (_isMobileMoney) ConfirmRow(label: 'Numéro', value: phoneController.text.trim()),
-        if (modes[modeIndex] == 'Guichet' && _selectedCashAgent != null)
+        ConfirmRow(
+            label: 'Montant retiré',
+            value: Money.format(amount, currency),
+            bold: true,
+            valueColor: const Color(0xFFD4A843)),
+        if (feeWithdraw > 0)
+          ConfirmRow(
+              label: 'Frais (1%)',
+              value: Money.format(feeWithdraw, currency),
+              valueColor: const Color(0xFFFF9800)),
+        if (feeWithdraw > 0)
+          ConfirmRow(
+              label: 'Total débité',
+              value: Money.format(totalWithdraw, currency),
+              bold: true),
+        if (_isMobileMoney)
+          ConfirmRow(label: 'Numéro', value: phoneController.text.trim()),
+        if (modes[modeIndex] == 'Agent' && _selectedCashAgent != null)
           ConfirmRow(label: 'Agent', value: _selectedCashAgent!.label),
       ],
     );
@@ -197,7 +259,8 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
             phone: phoneController.text.trim().isEmpty
                 ? null
                 : phoneController.text.trim(),
-            agentId: _selectedCashAgent?.id,
+            agentId:
+                modes[modeIndex] == "Agent" ? _selectedCashAgent?.id : null,
           );
 
       if (!mounted) return;
@@ -305,74 +368,29 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
       );
     }
 
-    return DropdownButtonFormField<CashAgentOption>(
-      initialValue: _selectedCashAgent,
-      items: _cashAgents
-          .map(
-            (agent) => DropdownMenuItem(
-              value: agent,
-              child: Text(
-                agent.label,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          )
-          .toList(),
-      onChanged: (agent) => setState(() => _selectedCashAgent = agent),
-      decoration: InputDecoration(
-        filled: true,
-        fillColor: palette.panel,
-        labelText: "Agent cash",
-        helperText: _selectedCashAgent == null
-            ? null
-            : "Plafond sortie: ${Money.format(_selectedCashAgent!.dailyCashOutLimit, 'CDF')}",
-        labelStyle: const TextStyle(color: AppColors.muted),
-        helperStyle: const TextStyle(
-          color: AppColors.muted,
-          fontWeight: FontWeight.w700,
-        ),
-        prefixIcon: Icon(
-          Icons.account_balance_outlined,
-          color: palette.accent,
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(
-            color: AppColors.border.withValues(alpha: 0.24),
-          ),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(18),
-          borderSide: BorderSide(
-            color: palette.accent,
-            width: 1.4,
-          ),
-        ),
-      ),
-    );
+    return CashAgentSearch(
+        agents: _cashAgents,
+        selected: _selectedCashAgent,
+        onChanged: (agent) => setState(() => _selectedCashAgent = agent));
   }
 
   @override
   Widget build(BuildContext context) {
     final palette = MbongoThemeController.current;
     final walletData = ref.watch(walletProvider).valueOrNull;
-    final selectedWallet = walletData != null
-        ? AccountModel(
-            id: walletData.id,
-            type: 'Portefeuille ${walletData.currency}',
-            currency: walletData.currency,
-            number: 'MBONGO-${walletData.currency}',
-            balance: walletData.balance,
-            selected: true,
-          )
-        : AccountModel(
-            id: '',
-            type: 'Portefeuille CDF',
-            currency: 'CDF',
-            number: 'MBONGO-CDF',
-            balance: 0,
-            selected: true,
-          );
+    final currency = _selectedCurrency;
+    final balance = currency == null ? null : walletData?.balanceFor(currency);
+    final selectedWallet =
+        walletData != null && currency != null && balance != null
+            ? AccountModel(
+                id: walletData.id,
+                type: 'Portefeuille $currency',
+                currency: currency,
+                number: 'MBONGO-$currency',
+                balance: balance,
+                selected: true,
+              )
+            : null;
 
     return Scaffold(
       backgroundColor: palette.shellBottom,
@@ -414,21 +432,24 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
                   ],
                   _buildHeaderCard(),
                   const SizedBox(height: 18),
-                  const Text(
-                    "Portefeuille selectionne",
-                    style: TextStyle(
-                      color: AppColors.text,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
+                  WithdrawPortfolioPicker(
+                      wallet: walletData,
+                      selectedCurrency: currency,
+                      onChanged: (value) => setState(() {
+                            _selectedCurrency = value;
+                            amountController.clear();
+                            if (value == 'USD') {
+                              modeIndex = modes.indexOf('Agent');
+                            }
+                          })),
                   const SizedBox(height: 14),
-                  WalletCard(
-                    wallet: selectedWallet,
-                    gradient: selectedWallet.currency == "CDF"
-                        ? palette.cardGradient
-                        : [palette.cardGradient.first, palette.accentStrong],
-                  ),
+                  if (selectedWallet != null)
+                    WalletCard(
+                      wallet: selectedWallet,
+                      gradient: selectedWallet.currency == "CDF"
+                          ? palette.cardGradient
+                          : [palette.cardGradient.first, palette.accentStrong],
+                    ),
                   const SizedBox(height: 18),
                   _buildSectionCard(
                     title: "Mode de retrait",
@@ -499,19 +520,19 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
                           decoration: InputDecoration(
                             filled: true,
                             fillColor: palette.panel,
-                            labelText: "Montant",
+                            labelText: currency == null
+                                ? 'Montant'
+                                : 'Montant ($currency)',
                             hintText: "0,00",
-                            labelStyle:
-                                const TextStyle(color: AppColors.muted),
-                            hintStyle:
-                                const TextStyle(color: AppColors.muted),
+                            labelStyle: const TextStyle(color: AppColors.muted),
+                            hintStyle: const TextStyle(color: AppColors.muted),
                             prefixIcon: Container(
                               width: 80,
                               alignment: Alignment.center,
                               child: Text(
-                                Money.symbol(selectedWallet.currency),
+                                currency ?? 'Devise',
                                 style: TextStyle(
-                                  color: selectedWallet.currency == "CDF"
+                                  color: currency == "CDF"
                                       ? palette.accent
                                       : palette.accentStrong,
                                   fontSize: 18,
@@ -573,11 +594,11 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
                             ),
                           ),
                         ],
-                        if (modes[modeIndex] == "Guichet") ...[
+                        if (modes[modeIndex] == "Agent") ...[
                           const SizedBox(height: 14),
                           _buildCashAgentSelector(palette),
                         ],
-                        if (modes[modeIndex] == "DAB") ...[
+                        if (modes[modeIndex] == "ATM") ...[
                           const SizedBox(height: 14),
                           Container(
                             padding: const EdgeInsets.all(14),
@@ -594,7 +615,7 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
                                 SizedBox(width: 10),
                                 Expanded(
                                   child: Text(
-                                    "Un code de retrait DAB sera genere apres validation.",
+                                    "Retrait ATM : en attente de connexion des distributeurs partenaires.",
                                     style: TextStyle(
                                       color: AppColors.darkText,
                                       fontWeight: FontWeight.w600,
@@ -668,7 +689,7 @@ class _WithdrawScreenState extends ConsumerState<WithdrawScreen> {
           ),
           SizedBox(height: 8),
           Text(
-            "Retirez en especes via Mobile Money (M-Pesa, Orange, Airtel, AfriMoney), guichet CADECO ou DAB. Saisissez le montant, choisissez le canal et presentez la reference generee. KYC requis.",
+            "Retirez en especes via Mobile Money (M-Pesa, Orange, Airtel, AfriMoney), agent enregistré ou ATM partenaire lorsque le service est connecté. Saisissez le montant, choisissez le canal et presentez la reference generee. KYC requis.",
             style: TextStyle(
               color: Color(0xFFE8EEF8),
               fontSize: 13.5,

@@ -3,6 +3,7 @@ class TxEntry {
   final String type;
   final String label;
   final double amount;
+  final double? fee;
   final String currency;
   final String target;
   final String motif;
@@ -15,6 +16,7 @@ class TxEntry {
     required this.type,
     required this.label,
     required this.amount,
+    this.fee,
     required this.currency,
     required this.target,
     required this.motif,
@@ -24,6 +26,10 @@ class TxEntry {
   });
 
   factory TxEntry.fromMap(Map<String, dynamic> m) {
+    final amount = m['amount'];
+    if (amount is! num || !amount.isFinite) {
+      throw const FormatException('Montant de transaction indisponible');
+    }
     final type = (m['type'] ?? '').toString().toLowerCase();
     final isCredit = m['isCredit'] == true ||
         type == 'depot' ||
@@ -32,22 +38,24 @@ class TxEntry {
     final counterparty = m['counterpartyName']?.toString();
     final senderName = m['senderName']?.toString();
     final receiverName = m['receiverName']?.toString();
-    final label = _buildLabel(type, isCredit, counterparty, senderName, receiverName)
-        ?? m['label']?.toString()
-        ?? m['description']?.toString()
-        ?? type;
+    final label =
+        _buildLabel(type, isCredit, counterparty, senderName, receiverName) ??
+            m['label']?.toString() ??
+            m['description']?.toString() ??
+            type;
     return TxEntry(
       id: m['id']?.toString() ?? '',
       type: type,
       label: label,
-      amount: ((m['amount'] ?? 0) as num).toDouble(),
-      currency: m['currency']?.toString() ?? 'CDF',
-      target: m['counterpartyPhone']?.toString()
-          ?? m['target']?.toString()
-          ?? m['receiverPhone']?.toString()
-          ?? '',
+      amount: amount.toDouble(),
+      fee: m['fee'] is num ? (m['fee'] as num).toDouble() : null,
+      currency: m['currency']?.toString() ?? '',
+      target: m['counterpartyPhone']?.toString() ??
+          m['target']?.toString() ??
+          m['receiverPhone']?.toString() ??
+          '',
       motif: m['motif']?.toString() ?? m['description']?.toString() ?? '',
-      status: m['status']?.toString() ?? 'SUCCESS',
+      status: m['status']?.toString() ?? 'UNKNOWN',
       isCredit: isCredit,
       date: m['date'] != null
           ? DateTime.tryParse(m['date'].toString()) ?? DateTime.now()
@@ -58,12 +66,19 @@ class TxEntry {
   }
 
   static String? _buildLabel(
-    String type, bool isCredit,
-    String? counterparty, String? senderName, String? receiverName,
+    String type,
+    bool isCredit,
+    String? counterparty,
+    String? senderName,
+    String? receiverName,
   ) {
     if (type.contains('transfer')) {
-      if (isCredit && senderName != null && senderName.isNotEmpty) return 'Reçu de $senderName';
-      if (!isCredit && receiverName != null && receiverName.isNotEmpty) return 'Envoyé à $receiverName';
+      if (isCredit && senderName != null && senderName.isNotEmpty) {
+        return 'Reçu de $senderName';
+      }
+      if (!isCredit && receiverName != null && receiverName.isNotEmpty) {
+        return 'Envoyé à $receiverName';
+      }
       if (counterparty != null && counterparty.isNotEmpty) {
         return isCredit ? 'Reçu de $counterparty' : 'Envoyé à $counterparty';
       }
@@ -72,10 +87,21 @@ class TxEntry {
     if (type.contains('withdraw')) return 'Retrait';
     if (type.contains('airtime')) return 'Recharge airtime';
     if (type.contains('tv')) return 'Abonnement TV';
-    if (type.contains('merchant') || type.contains('pos')) return 'Paiement marchand';
+    if (type.contains('merchant') || type.contains('pos')) {
+      return 'Paiement marchand';
+    }
+    if (type.contains('payment_link')) {
+      return isCredit ? 'Lien de paiement reçu' : 'Lien de paiement payé';
+    }
     if (type.contains('bill')) return 'Paiement facture';
     if (type.contains('exchange')) return 'Change de devises';
-    if (type.contains('request') || type.contains('demande')) return 'Demande d\'argent';
+    if (type.contains('tontine')) {
+      if (type.contains('refund')) return 'Remboursement Likelemba';
+      return isCredit ? 'Pot Likelemba reçu' : 'Cotisation Likelemba';
+    }
+    if (type.contains('request') || type.contains('demande')) {
+      return 'Demande d\'argent';
+    }
     return null;
   }
 
@@ -84,6 +110,7 @@ class TxEntry {
         'type': type,
         'label': label,
         'amount': amount,
+        if (fee != null) 'fee': fee,
         'currency': currency,
         'target': target,
         'motif': motif,
@@ -102,6 +129,10 @@ class WalletData {
   final List<Map<String, dynamic>> extraBalances;
   // true quand les données viennent du cache local (hors ligne)
   final bool fromCache;
+  final bool balanceKnown;
+  final bool transactionsKnown;
+  final String? ownerId;
+  final DateTime? asOf;
 
   const WalletData({
     required this.id,
@@ -110,6 +141,10 @@ class WalletData {
     required this.transactions,
     this.extraBalances = const [],
     this.fromCache = false,
+    this.balanceKnown = true,
+    this.transactionsKnown = true,
+    this.ownerId,
+    this.asOf,
   });
 
   WalletData copyWith({
@@ -124,15 +159,46 @@ class WalletData {
         transactions: transactions ?? this.transactions,
         extraBalances: extraBalances ?? this.extraBalances,
         fromCache: fromCache,
+        balanceKnown: balanceKnown,
+        transactionsKnown: transactionsKnown,
+        ownerId: ownerId,
+        asOf: asOf,
       );
 
-  double get totalOutgoing => transactions
-      .where((t) => !t.isCredit && t.status != 'FAILED')
-      .fold(0, (s, t) => s + t.amount);
+  double? balanceFor(String requestedCurrency) {
+    if (requestedCurrency == currency) {
+      return balanceKnown && balance.isFinite ? balance : null;
+    }
+    for (final item in extraBalances) {
+      if (item['currency'] == requestedCurrency) {
+        final value = item['balance'];
+        return value is num && value.isFinite ? value.toDouble() : null;
+      }
+    }
+    return null;
+  }
 
-  double get totalIncoming => transactions
-      .where((t) => t.isCredit && t.status != 'FAILED')
-      .fold(0, (s, t) => s + t.amount);
+  double? incomingFor(String requestedCurrency) => transactionsKnown
+      ? transactions
+          .where((tx) =>
+              tx.currency == requestedCurrency &&
+              tx.isCredit &&
+              tx.status.toUpperCase() == 'SUCCESS')
+          .fold<double>(0, (sum, tx) => sum + tx.amount)
+      : null;
+
+  double? outgoingFor(String requestedCurrency) => transactionsKnown
+      ? transactions
+          .where((tx) =>
+              tx.currency == requestedCurrency &&
+              !tx.isCredit &&
+              tx.status.toUpperCase() == 'SUCCESS')
+          .fold<double>(0, (sum, tx) => sum + tx.amount)
+      : null;
+
+  double get totalOutgoing => outgoingFor(currency) ?? 0;
+
+  double get totalIncoming => incomingFor(currency) ?? 0;
 
   int get pendingCount =>
       transactions.where((t) => t.status.toUpperCase() == 'PENDING').length;

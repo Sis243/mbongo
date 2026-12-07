@@ -1,14 +1,16 @@
 import { IsNotEmpty, IsOptional, IsString, Length, Matches } from 'class-validator';
+import { Transform } from 'class-transformer';
+import { normalizeAdminPhone } from '../../common/admin-phone';
 
 export class LoginAdminDto {
   @IsString()
   @IsNotEmpty()
-  @Matches(/^[0-9+]{8,20}$/)
+  @Transform(({ value }) => normalizeAdminPhone(value))
+  @Matches(/^\+?[0-9]{8,20}$/)
   phone!: string;
 
   @IsString()
-  @Length(4, 8)
-  @Matches(/^[0-9]+$/)
+  @Length(1, 128)
   pin!: string;
 
   @IsOptional()

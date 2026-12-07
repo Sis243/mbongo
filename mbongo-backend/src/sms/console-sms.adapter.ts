@@ -5,7 +5,8 @@ import type { SmsAdapter } from './sms-adapter.interface';
 export class ConsoleSmsAdapter implements SmsAdapter {
   private readonly logger = new Logger('SMS');
 
-  async send(to: string, message: string): Promise<void> {
-    this.logger.log(`[SMS] To: ${to} | ${message}`);
+  async send(_to: string, _message: string): Promise<void> {
+    this.logger.warn('Simulation SMS : aucun message transmis');
+    throw new Error('Adaptateur SMS de simulation indisponible pour la livraison');
   }
 }

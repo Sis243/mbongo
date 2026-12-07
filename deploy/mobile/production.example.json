@@ -1,0 +1,4 @@
+{
+  "MBONGO_ENVIRONMENT": "production",
+  "MBONGO_API_BASE_URL": "https://api.mbongo.example"
+}

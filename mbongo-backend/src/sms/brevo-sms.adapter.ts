@@ -9,7 +9,7 @@ import type { SmsAdapter } from './sms-adapter.interface';
  * Optional:
  *   BREVO_SMS_SENDER  — nom expéditeur (max 11 chars, default: MBONGO)
  *
- * Falls back to console logging when BREVO_API_KEY is absent.
+ * Fails closed when BREVO_API_KEY is absent.
  */
 @Injectable()
 export class BrevoSmsAdapter implements SmsAdapter {
@@ -19,7 +19,7 @@ export class BrevoSmsAdapter implements SmsAdapter {
 
   async send(to: string, message: string): Promise<void> {
     if (!this.apiKey) {
-      this.logger.warn(`[SMS-STUB] to=${to} | "${message}"`);
+      this.logger.warn('Service SMS non configuré ; aucun envoi');
       throw new Error('BREVO_API_KEY not configured — SMS not sent');
     }
 
@@ -27,8 +27,9 @@ export class BrevoSmsAdapter implements SmsAdapter {
     // Numéro local congolais 0XXXXXXXXX → +243XXXXXXXXX
     const phone = /^0[7-9]\d{8}$/.test(cleaned) ? `+243${cleaned.slice(1)}` : cleaned;
 
-    const resp = await fetch('https://api.brevo.com/v3/transactionalSMS/sms', {
+    const resp = await fetch('https://api.brevo.com/v3/transactionalSMS/send', {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: {
         'api-key': this.apiKey,
         'Content-Type': 'application/json',
@@ -43,11 +44,13 @@ export class BrevoSmsAdapter implements SmsAdapter {
     });
 
     if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
-      this.logger.error(`[BREVO-SMS-FAIL] status=${resp.status} to=${phone} body=${text}`);
-      throw new Error(`SMS Brevo échoué (${resp.status}): ${text.slice(0, 200)}`);
+      this.logger.error(`[BREVO-SMS-FAIL] status=${resp.status}`);
+      throw new Error(`SMS Brevo échoué (${resp.status})`);
     }
 
-    this.logger.log(`[BREVO-SMS-OK] envoyé à ${phone}`);
+    const accepted = await resp.json() as { messageId?: string | number };
+    if (!accepted.messageId) throw new Error('Réponse SMS Brevo sans référence');
+
+    this.logger.log('SMS accepté par le service');
   }
 }

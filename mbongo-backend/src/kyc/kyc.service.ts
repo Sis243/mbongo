@@ -6,12 +6,12 @@ import { InboxService } from '../inbox/inbox.service';
 import { BrevoEmailService } from '../common/brevo-email.service';
 import { SubmitKycDto } from './dto/submit-kyc.dto';
 import type { KycUploadedFile } from './kyc-file.types';
+import { validateKycFile } from './validate-file';
 import type { SmsAdapter } from '../sms/sms-adapter.interface';
 
 @Injectable()
 export class KycService {
   private readonly logger = new Logger(KycService.name);
-  private readonly autoApprove = process.env.KYC_AUTO_APPROVE === 'true';
 
   constructor(
     private readonly prisma: PrismaService,
@@ -21,7 +21,7 @@ export class KycService {
     @Optional() @Inject('SMS_ADAPTER') private readonly sms: SmsAdapter,
   ) {}
 
-  private readonly maxFileSize = 5 * 1024 * 1024;
+  private readonly maxFileSize = 2 * 1024 * 1024;
   private readonly allowedMimeTypes = new Set([
     'image/jpeg',
     'image/png',
@@ -29,65 +29,23 @@ export class KycService {
     'application/pdf',
   ]);
 
-  getLatestForUser(userId: string) {
-    return this.prisma.kycSubmission.findFirst({
+  async getLatestForUser(userId: string) {
+    const submission = await this.prisma.kycSubmission.findFirst({
       where: { userId },
       orderBy: { createdAt: 'desc' },
-      include: { documents: true },
+      include: { documents: { select: { id: true, side: true, fileMimeType: true, reviewStatus: true, reviewReason: true, reviewedAt: true } } },
     });
+    if (!submission) return null;
+    if (submission.status === 'APPROVED' || submission.status === 'REJECTED') {
+      return { id: submission.id, status: submission.status,
+        rejectionReason: submission.rejectionReason,
+        submittedAt: submission.submittedAt, reviewedAt: submission.reviewedAt };
+    }
+    return submission;
   }
 
-  async submit(userId: string, body: SubmitKycDto) {
-    await this.assertCanSubmit(userId);
-
-    const documents = [
-      this.documentInput(KycDocumentSide.FRONT, body.frontUrl),
-      this.documentInput(KycDocumentSide.BACK, body.backUrl),
-      this.documentInput(KycDocumentSide.SELFIE, body.selfieUrl),
-    ].filter((item): item is { side: KycDocumentSide; fileUrl: string } => item !== null);
-
-    if (documents.length === 0) {
-      throw new BadRequestException('Au moins un document KYC est obligatoire');
-    }
-
-    const result = await this.prisma.$transaction(async (tx) => {
-      const submission = await tx.kycSubmission.create({
-        data: {
-          userId,
-          status: 'SUBMITTED',
-          documentType: body.documentType.trim(),
-          submittedAt: new Date(),
-          documents: {
-            create: documents,
-          },
-        },
-        include: {
-          documents: true,
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          actorUserId: userId,
-          action: 'KYC_SUBMITTED',
-          entityType: 'KycSubmission',
-          entityId: submission.id,
-          metadata: JSON.stringify({
-            documentType: submission.documentType,
-            documentCount: submission.documents.length,
-          }),
-        },
-      });
-
-      return submission;
-    });
-
-    // Notifs + auto-approve en non-bloquant
-    this._postSubmit(userId, result.id).catch((e) =>
-      this.logger.error('KYC post-submit error', e),
-    );
-
-    return result;
+  async submit(_userId: string, _body: SubmitKycDto) {
+    throw new BadRequestException('Téléversez les fichiers KYC : les simples liens de documents ne sont plus acceptés.');
   }
 
   async submitUpload(
@@ -107,6 +65,13 @@ export class KycService {
       throw new BadRequestException('Type de document obligatoire');
     }
 
+    const uploads = Object.values(files).filter((file): file is KycUploadedFile => Boolean(file));
+    if (uploads.reduce((sum, file) => sum + file.size, 0) > 4 * 1024 * 1024) throw new BadRequestException('Dossier trop volumineux : maximum 4 Mo au total');
+    for (const file of uploads) {
+      if (file.size > this.maxFileSize) throw new BadRequestException('Chaque pièce doit faire au maximum 2 Mo');
+      file.mimetype = validateKycFile(file);
+      if (!this.allowedMimeTypes.has(file.mimetype)) throw new BadRequestException('Type de fichier non autorisé');
+    }
     const documents = await Promise.all([
       this.persistUploadedDocument(userId, KycDocumentSide.FRONT, files.front),
       this.persistUploadedDocument(userId, KycDocumentSide.BACK, files.back),
@@ -162,19 +127,7 @@ export class KycService {
       this.logger.error('KYC post-submit error', e),
     );
 
-    return uploadResult;
-  }
-
-  private documentInput(side: KycDocumentSide, fileUrl?: string) {
-    const cleanUrl = fileUrl?.trim();
-    if (!cleanUrl) {
-      return null;
-    }
-
-    return {
-      side,
-      fileUrl: cleanUrl,
-    };
+    return { ...uploadResult, documents: uploadResult.documents.map(({ fileUrl: _fileUrl, ...document }) => document) };
   }
 
   private async assertCanSubmit(userId: string) {
@@ -211,6 +164,7 @@ export class KycService {
     if (!this.allowedMimeTypes.has(file.mimetype)) {
       throw new BadRequestException('Type de fichier KYC non autorise');
     }
+    validateKycFile(file);
 
     const storageUrl = await this.tryUploadToFirebaseStorage(file, side);
     if (storageUrl) {
@@ -264,7 +218,7 @@ export class KycService {
     }
   }
 
-  // ── Post-soumission : notifs admin + auto-approve ────────────────────────────
+  // ── Post-soumission : accusé de réception et notification direction ────────────────────────────
 
   private async _postSubmit(userId: string, submissionId: string) {
     const user = await this.prisma.user.findUnique({
@@ -275,17 +229,17 @@ export class KycService {
 
     // Notif FCM à l'utilisateur : dossier reçu
     if (user.fcmToken) {
-      this.fcm.send({
+      await this.fcm.send({
         token: user.fcmToken,
         title: 'Dossier KYC reçu',
         body: 'Votre dossier est en cours de vérification. Résultat sous 24h.',
         data: { type: 'KYC_SUBMITTED', submissionId },
       }).catch(() => {});
     }
-    this.inbox.push(userId, 'SYSTEM', 'KYC soumis', 'Votre dossier est en cours de vérification.', { submissionId }).catch(() => {});
+    await this.inbox.push(userId, 'SYSTEM', 'KYC soumis', 'Votre dossier est en cours de vérification.', { submissionId }).catch(() => {});
 
-    // Email admin quand KYC_AUTO_APPROVE est désactivé
-    if (!this.autoApprove && this.brevoEmail) {
+    // Notification de la direction pour une revue manuelle
+    if (this.brevoEmail) {
       const adminEmail = process.env.ADMIN_REVIEW_EMAIL;
       if (adminEmail) {
         this.brevoEmail.send({
@@ -296,30 +250,6 @@ export class KycService {
       }
     }
 
-    if (!this.autoApprove) return;
-
-    // Auto-approve immédiat si KYC_AUTO_APPROVE=true
-    this.logger.log(`[KYC-AUTO-APPROVE] Approbation automatique pour ${userId} / ${submissionId}`);
-    await this.prisma.kycSubmission.update({
-      where: { id: submissionId },
-      data: { status: 'APPROVED', reviewedAt: new Date(), reviewedBy: 'AUTO' },
-    });
-
-    // Notif approbation à l'utilisateur
-    if (user.fcmToken) {
-      this.fcm.send({
-        token: user.fcmToken,
-        title: 'Identité vérifiée ✓',
-        body: 'Votre compte MBONGO est maintenant pleinement actif.',
-        data: { type: 'KYC_APPROVED', submissionId },
-      }).catch(() => {});
-    }
-    this.inbox.push(userId, 'KYC_APPROVED', 'KYC approuvé', 'Votre identité a été vérifiée. Compte actif.', { submissionId }).catch(() => {});
-    if (user.email && this.brevoEmail) {
-      this.brevoEmail.sendKycStatusEmail(user.email, user.name, 'APPROVED').catch(() => {});
-    }
-    if (user.phone && this.sms) {
-      this.sms.send(user.phone, 'MBONGO: Votre identite a ete verifiee. Compte actif.').catch(() => {});
-    }
+    // Identity verification always requires a manual reviewer decision.
   }
 }

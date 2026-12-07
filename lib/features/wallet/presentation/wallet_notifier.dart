@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/wallet_repository.dart';
 import '../domain/wallet_state.dart';
+import '../../auth/presentation/auth_notifier.dart';
 
 // Incrémenté par le handler FCM quand une notif de crédit/débit arrive.
 // WalletNotifier le surveille via ref.watch → refresh automatique.
@@ -14,56 +15,83 @@ final walletProvider = AsyncNotifierProvider<WalletNotifier, WalletData?>(
   WalletNotifier.new,
 );
 
-const _cacheKey = 'mbongo_wallet_cache';
+String _cacheKey(String userId) => 'mbongo_wallet_cache_v2_$userId';
 
 // Types FCM qui déclenchent un refresh du solde
 const walletRefreshFcmTypes = {
   'DEPOSIT_SUCCESS',
   'TRANSFER_RECEIVED',
+  'TRANSFER_IN',
+  'TRANSFER_OUT',
   'TRANSFER_SUCCESS',
   'WITHDRAWAL_SUCCESS',
   'AIRTIME_SUCCESS',
   'KYC_APPROVED',
+  'ADMIN_CREDIT',
 };
 
 class WalletNotifier extends AsyncNotifier<WalletData?> {
+  int _refreshVersion = 0;
   @override
   Future<WalletData?> build() async {
     // Surveille le trigger FCM — rebuilde quand incrémenté
     ref.watch(walletFcmRefreshProvider);
+    final generation = ++_refreshVersion;
+    final userId = ref.watch(authProvider).valueOrNull?.id;
+    if (userId == null) return null;
 
     try {
       final data = await ref
           .read(walletRepositoryProvider)
           .fetchWallet()
           .timeout(const Duration(seconds: 8));
-      unawaited(_saveCache(data));
+      if (data.ownerId != null && data.ownerId != userId) throw StateError('Portefeuille appartenant à un autre compte');
+      unawaited(_saveCache(data, userId, generation));
       return data;
-    } catch (_) {
-      return _loadCache();
+    } catch (error, stack) {
+      final cached = await _loadCache(userId);
+      if (cached != null) return cached;
+      Error.throwWithStackTrace(error, stack);
     }
   }
 
   Future<void> refresh() async {
+    final generation = ++_refreshVersion;
+    final userId = ref.read(authProvider).valueOrNull?.id;
+    if (userId == null) {
+      state = const AsyncData(null);
+      return;
+    }
     state = const AsyncLoading();
     try {
       final data = await ref
           .read(walletRepositoryProvider)
           .fetchWallet()
           .timeout(const Duration(seconds: 8));
-      unawaited(_saveCache(data));
-      state = AsyncData(data);
-    } catch (_) {
-      final cached = await _loadCache();
-      state = AsyncData(cached);
+      if (data.ownerId != null && data.ownerId != userId) throw StateError('Portefeuille appartenant à un autre compte');
+      unawaited(_saveCache(data, userId, generation));
+      if (generation == _refreshVersion && ref.read(authProvider).valueOrNull?.id == userId) {
+        state = AsyncData(data);
+      }
+    } catch (error, stack) {
+      final cached = await _loadCache(userId);
+      if (generation == _refreshVersion && ref.read(authProvider).valueOrNull?.id == userId) {
+        state = cached == null ? AsyncError(error, stack) : AsyncData(cached);
+      }
     }
   }
 
   // Optimistic debit — met à jour le solde localement avant confirmation serveur
-  void optimisticDebit(double amount) {
+  void optimisticDebit(double amount, {required String currency}) {
     final current = state.valueOrNull;
-    if (current == null) return;
-    state = AsyncData(current.copyWith(balance: current.balance - amount));
+    final available = current?.balanceFor(currency);
+    if (current == null || available == null || !amount.isFinite || amount <= 0 || available < amount) return;
+    final after = double.parse((available - amount).toStringAsFixed(2));
+    if (currency == current.currency) {
+      state = AsyncData(current.copyWith(balance: after));
+    } else {
+      state = AsyncData(current.copyWith(extraBalances: current.extraBalances.map((item) => item['currency'] == currency ? {...item, 'balance': after} : item).toList()));
+    }
   }
 
   // Ajoute une transaction locale immédiatement (optimistic)
@@ -77,7 +105,7 @@ class WalletNotifier extends AsyncNotifier<WalletData?> {
 
   // ── Cache SharedPreferences ───────────────────────────────────────────────
 
-  Future<void> _saveCache(WalletData data) async {
+  Future<void> _saveCache(WalletData data, String userId, int generation) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final json = jsonEncode({
@@ -86,17 +114,22 @@ class WalletNotifier extends AsyncNotifier<WalletData?> {
         'currency': data.currency,
         'transactions': data.transactions.map((t) => t.toMap()).toList(),
         'extraBalances': data.extraBalances,
+        'balanceKnown': data.balanceKnown,
+        'transactionsKnown': data.transactionsKnown,
+        'ownerId': userId,
+        'asOf': data.asOf?.toIso8601String(),
       });
-      await prefs.setString(_cacheKey, json);
+      if (generation == _refreshVersion && ref.read(authProvider).valueOrNull?.id == userId) await prefs.setString(_cacheKey(userId), json);
     } catch (_) {}
   }
 
-  Future<WalletData?> _loadCache() async {
+  Future<WalletData?> _loadCache(String userId) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_cacheKey);
+      final raw = prefs.getString(_cacheKey(userId));
       if (raw == null) return null;
       final m = jsonDecode(raw) as Map<String, dynamic>;
+      if (m['ownerId'] != null && m['ownerId'] != userId) return null;
       final txList = (m['transactions'] as List?)
               ?.map((e) => TxEntry.fromMap(Map<String, dynamic>.from(e as Map)))
               .toList() ??
@@ -112,6 +145,10 @@ class WalletNotifier extends AsyncNotifier<WalletData?> {
         transactions: txList,
         extraBalances: extra,
         fromCache: true,
+        balanceKnown: m['balanceKnown'] != false && m['balance'] is num && (m['balance'] as num).isFinite,
+        transactionsKnown: m['transactionsKnown'] != false && m['transactions'] is List,
+        ownerId: userId,
+        asOf: DateTime.tryParse(m['asOf']?.toString() ?? ''),
       );
     } catch (_) {
       return null;

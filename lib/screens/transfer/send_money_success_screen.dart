@@ -36,7 +36,7 @@ class _SendMoneySuccessScreenState extends State<SendMoneySuccessScreen> {
   bool _sharing = false;
 
   String _formatAmount(double value) =>
-      value.toStringAsFixed(value.truncateToDouble() == value ? 0 : 2);
+      value.toStringAsFixed(2);
 
   String get _displayName =>
       widget.name.isNotEmpty ? widget.name : widget.phone;

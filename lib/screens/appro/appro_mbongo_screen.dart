@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/dio_client.dart';
 import '../../core/theme/app_colors.dart';
@@ -7,6 +8,8 @@ import '../../core/theme/mbongo_theme.dart';
 import '../../core/utils/money.dart';
 import '../../features/wallet/presentation/wallet_notifier.dart';
 import '../../models/cash_agent_option.dart';
+import '../../services/cash_operation_session.dart';
+import '../../widgets/common/cash_fee_confirmation.dart';
 import '../../widgets/common/mbongo_money_particles.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
 
@@ -14,7 +17,11 @@ class ApproMbongoScreen extends ConsumerStatefulWidget {
   final String? prefilledAgentPhone;
   final String? prefilledAgentName;
   final String? initialSource;
-  const ApproMbongoScreen({super.key, this.prefilledAgentPhone, this.prefilledAgentName, this.initialSource});
+  const ApproMbongoScreen(
+      {super.key,
+      this.prefilledAgentPhone,
+      this.prefilledAgentName,
+      this.initialSource});
 
   @override
   ConsumerState<ApproMbongoScreen> createState() => _ApproMbongoScreenState();
@@ -23,11 +30,12 @@ class ApproMbongoScreen extends ConsumerStatefulWidget {
 class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
   final amountController = TextEditingController();
   final noteController = TextEditingController();
-  final phoneController = TextEditingController();
   List<CashAgentOption> _cashAgents = [];
   CashAgentOption? _selectedCashAgent;
   bool _loadingCashAgents = false;
   bool _submitting = false;
+  final _cinetpayOperation = CashOperationSession();
+  final _depositOperation = CashOperationSession();
 
   String _cashAgentError = '';
 
@@ -55,8 +63,15 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
     _loadCashAgents().then((_) {
       if (!mounted) return;
       if (widget.prefilledAgentPhone != null) {
-        final match = _cashAgents.where((a) => a.phone == widget.prefilledAgentPhone).firstOrNull;
-        if (match != null) setState(() { _selectedCashAgent = match; selectedSource = 'Agent cash'; });
+        final match = _cashAgents
+            .where((a) => a.phone == widget.prefilledAgentPhone)
+            .firstOrNull;
+        if (match != null) {
+          setState(() {
+            _selectedCashAgent = match;
+            selectedSource = 'Agent cash';
+          });
+        }
       }
     });
   }
@@ -65,7 +80,6 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
   void dispose() {
     amountController.dispose();
     noteController.dispose();
-    phoneController.dispose();
     super.dispose();
   }
 
@@ -76,7 +90,8 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
     });
 
     try {
-      final resp = await ref.read(dioClientProvider).get('/transactions/cash-agents');
+      final resp =
+          await ref.read(dioClientProvider).get('/transactions/cash-agents');
       final list = resp['data'];
       final raw = (list is List)
           ? list.map((e) => Map<String, dynamic>.from(e as Map)).toList()
@@ -101,9 +116,86 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
     }
   }
 
+  Future<void> _submitCinetpay({String? networkName}) async {
+    if (_submitting) return;
+    final amount = Money.parse(amountController.text);
+    if (amount == null || amount <= 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+              'Veuillez renseigner un montant valide avant de choisir un réseau.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _submitting = true);
+
+    try {
+      final client = ref.read(dioClientProvider);
+      final currency = selectedWallet == 'Portefeuille USD' ? 'USD' : 'CDF';
+
+      final description = [
+        if (networkName != null) networkName,
+        if (noteController.text.trim().isNotEmpty) noteController.text.trim(),
+      ].join(' — ');
+
+      final quote = await _cinetpayOperation
+          .prepare(client, '/transactions/deposit/quote', {
+        'amount': amount,
+        'currency': currency,
+        if (description.isNotEmpty) 'description': description,
+      });
+      if (!mounted) return;
+      if (!await confirmCashFees(context, quote) || !mounted) return;
+      final resp = await _cinetpayOperation.submit(
+          client, '/transactions/deposit/cinetpay');
+      if (resp['status'] == 'SUCCESS') {
+        ref.refresh(walletProvider.future).ignore();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Ce dépôt est déjà confirmé. Consultez votre solde.')));
+        return;
+      }
+      if (resp['status'] != 'PENDING') {
+        throw StateError('Paiement non confirmé. Consultez votre historique.');
+      }
+      final paymentUrl = resp['paymentUrl'] as String?;
+      if (paymentUrl == null || paymentUrl.isEmpty) {
+        throw StateError(
+            'Paiement en cours de vérification. Consultez votre historique avant de recommencer.');
+      }
+      if (!await launchUrl(Uri.parse(paymentUrl),
+          mode: LaunchMode.externalApplication)) {
+        throw StateError(
+            'Impossible d’ouvrir la page de paiement. Réessayez cette tentative.');
+      }
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            networkName != null
+                ? 'Paiement $networkName ouvert. Votre solde sera crédité après confirmation.'
+                : 'Paiement Mobile Money ouvert. Votre solde sera crédité après confirmation.',
+          ),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(e.toString())),
+      );
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
   Future<void> _submit() async {
-    final amount =
-        double.tryParse(amountController.text.trim().replaceAll(',', '.'));
+    if (_submitting) return;
+    final amount = Money.parse(amountController.text);
 
     if (amount == null || amount <= 0) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -112,12 +204,8 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
       return;
     }
 
-    if (selectedSource == 'Mobile Money' &&
-        phoneController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-            content: Text('Veuillez renseigner le numero Mobile Money.')),
-      );
+    if (selectedSource == 'Mobile Money') {
+      await _submitCinetpay();
       return;
     }
 
@@ -133,57 +221,43 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
     try {
       final client = ref.read(dioClientProvider);
       final currency = selectedWallet == 'Portefeuille USD' ? 'USD' : 'CDF';
-      final isMobileMoney = selectedSource == 'Mobile Money';
 
-      final resp = await client.post('/transactions/deposit', {
+      final quote = await _depositOperation
+          .prepare(client, '/transactions/deposit/quote', {
         'amount': amount,
         'source': selectedSource,
         'currency': currency,
-        if (isMobileMoney && phoneController.text.trim().isNotEmpty)
-          'mobileMoneyPhone': phoneController.text.trim(),
         if (noteController.text.trim().isNotEmpty)
           'description': noteController.text.trim(),
-        if (_selectedCashAgent != null) 'agentId': _selectedCashAgent!.id,
-        if (_selectedCashAgent != null) 'agentName': _selectedCashAgent!.name,
+        if (selectedSource == 'Agent cash' && _selectedCashAgent != null)
+          'agentId': _selectedCashAgent!.id,
       });
+      if (!mounted) return;
+      if (!await confirmCashFees(context, quote) || !mounted) return;
+      final result =
+          await _depositOperation.submit(client, '/transactions/deposit');
+      if (result['status'] != 'SUCCESS') {
+        throw StateError('Dépôt non confirmé. Consultez votre historique.');
+      }
+      _depositOperation.reset();
 
       ref.refresh(walletProvider.future).ignore();
 
       if (!mounted) return;
-
-      final isPending = resp['pendingConfirmation'] == true;
-
-      if (isMobileMoney && isPending) {
-        await showDialog<void>(
-          context: context,
-          barrierDismissible: false,
-          builder: (ctx) => _MobileMoneyPendingDialog(
-            phone: phoneController.text.trim(),
-            amount: amount,
-            currency: currency,
-            onClose: () {
-              Navigator.of(ctx).pop();
-              Navigator.of(context).pop();
-            },
-          ),
-        );
-      } else {
-        amountController.clear();
-        noteController.clear();
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Depot enregistre : ${Money.format(amount, currency)}')),
-        );
-      }
+      amountController.clear();
+      noteController.clear();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Depot enregistre : ${Money.format(amount, currency)}'),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(e.toString())),
       );
     } finally {
-      if (mounted) {
-        setState(() => _submitting = false);
-      }
+      if (mounted) setState(() => _submitting = false);
     }
   }
 
@@ -243,25 +317,29 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
                         onSelect: (value) =>
                             setState(() => selectedWallet = value),
                       ),
+                      // Mobile Money : montant inline AVANT les logos
                       if (selectedSource == 'Mobile Money') ...[
                         const SizedBox(height: 14),
                         TextField(
-                          controller: phoneController,
-                          keyboardType: TextInputType.phone,
+                          controller: amountController,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
                           style: const TextStyle(
                             color: AppColors.text,
                             fontWeight: FontWeight.w700,
                           ),
                           decoration: _inputDecoration(
-                            'Numero Mobile Money',
-                            Icon(
-                              Icons.phone_android_rounded,
-                              color: palette.accent,
-                            ),
+                            'Montant à déposer',
+                            Icon(Icons.monetization_on_outlined,
+                                color: palette.accentStrong),
                             palette,
-                            hint: '+243 XXX XXX XXX',
+                            hint: selectedWallet == 'Portefeuille USD'
+                                ? 'Ex: 50'
+                                : 'Ex: 50000',
                           ),
                         ),
+                        const SizedBox(height: 14),
+                        _buildMobileMoneyNetworks(palette),
                       ],
                       if (selectedSource == 'Agent cash') ...[
                         const SizedBox(height: 14),
@@ -271,48 +349,51 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
                   ),
                 ),
                 const SizedBox(height: 16),
-                _sectionCard(
-                  title: 'Details',
-                  icon: Icons.payments_outlined,
-                  palette: palette,
-                  child: Column(
-                    children: [
-                      TextField(
-                        controller: amountController,
-                        keyboardType: const TextInputType.numberWithOptions(
-                            decimal: true),
-                        style: const TextStyle(
-                          color: AppColors.text,
-                          fontWeight: FontWeight.w700,
-                        ),
-                        decoration: _inputDecoration(
-                          'Montant',
-                          Icon(
-                            Icons.monetization_on_outlined,
-                            color: palette.accentStrong,
+                // Section Détails masquée pour Mobile Money (montant déjà au-dessus)
+                if (selectedSource != 'Mobile Money')
+                  _sectionCard(
+                    title: 'Details',
+                    icon: Icons.payments_outlined,
+                    palette: palette,
+                    child: Column(
+                      children: [
+                        TextField(
+                          controller: amountController,
+                          keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true),
+                          style: const TextStyle(
+                            color: AppColors.text,
+                            fontWeight: FontWeight.w700,
                           ),
-                          palette,
-                          hint: 'Ex: 50000',
+                          decoration: _inputDecoration(
+                            'Montant',
+                            Icon(
+                              Icons.monetization_on_outlined,
+                              color: palette.accentStrong,
+                            ),
+                            palette,
+                            hint: 'Ex: 50000',
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 14),
-                      TextField(
-                        controller: noteController,
-                        maxLines: 3,
-                        style: const TextStyle(
-                          color: AppColors.text,
-                          fontWeight: FontWeight.w700,
+                        const SizedBox(height: 14),
+                        TextField(
+                          controller: noteController,
+                          maxLines: 3,
+                          style: const TextStyle(
+                            color: AppColors.text,
+                            fontWeight: FontWeight.w700,
+                          ),
+                          decoration: _inputDecoration(
+                            'Note',
+                            Icon(Icons.edit_note_rounded,
+                                color: palette.accent),
+                            palette,
+                            hint: 'Motif ou commentaire',
+                          ),
                         ),
-                        decoration: _inputDecoration(
-                          'Note',
-                          Icon(Icons.edit_note_rounded, color: palette.accent),
-                          palette,
-                          hint: 'Motif ou commentaire',
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
                 const SizedBox(height: 14),
                 Container(
                   padding: const EdgeInsets.all(14),
@@ -358,6 +439,77 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildMobileMoneyNetworks(MbongoThemePalette palette) {
+    final networks = [
+      const _MobileNetwork(
+          'Afrimoney', 'assets/images/afrimoney.png', Color(0xFF7B1FA2)),
+      const _MobileNetwork(
+          'Orange Money', 'assets/images/orange_money.png', Color(0xFFFFFFFF)),
+      const _MobileNetwork(
+          'Airtel Money', 'assets/images/airtel_money.png', Color(0xFFD32F2F)),
+      const _MobileNetwork(
+          'M-Pesa', 'assets/images/mpesa.png', Color(0xFFFFFFFF)),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Réseaux acceptés',
+          style: TextStyle(
+            color: AppColors.textSoft,
+            fontSize: 11.5,
+            fontWeight: FontWeight.w700,
+            letterSpacing: 0.5,
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Appuyez sur un réseau pour payer',
+          style: TextStyle(
+            color: AppColors.cyan,
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            fontStyle: FontStyle.italic,
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: networks.map((n) {
+            return Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: _NetworkLogoTile(
+                  network: n,
+                  onTap: _submitting
+                      ? null
+                      : () => _submitCinetpay(networkName: n.name),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.lock_outline_rounded,
+                color: AppColors.textSoft, size: 13),
+            const SizedBox(width: 5),
+            const Text(
+              'Paiement sécurisé via CinetPay',
+              style: TextStyle(
+                color: AppColors.textSoft,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ],
     );
   }
 
@@ -627,113 +779,70 @@ class _ApproMbongoScreenState extends ConsumerState<ApproMbongoScreen> {
   }
 }
 
-// ── Dialogue d'attente confirmation Mobile Money ─────────────────────────────
+// ── Données réseau Mobile Money ──────────────────────────────────────────────
 
-class _MobileMoneyPendingDialog extends StatelessWidget {
-  final String phone;
-  final double amount;
-  final String currency;
-  final VoidCallback onClose;
+class _MobileNetwork {
+  final String name;
+  final String asset;
+  final Color bg;
+  const _MobileNetwork(this.name, this.asset, this.bg);
+}
 
-  const _MobileMoneyPendingDialog({
-    required this.phone,
-    required this.amount,
-    required this.currency,
-    required this.onClose,
-  });
+// ── Tuile logo réseau ─────────────────────────────────────────────────────────
+
+class _NetworkLogoTile extends StatelessWidget {
+  final _MobileNetwork network;
+  final VoidCallback? onTap;
+  const _NetworkLogoTile({required this.network, this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final palette = MbongoThemeController.current;
-    final amtFmt = currency == 'USD'
-        ? '\$${amount.toStringAsFixed(2)}'
-        : '${amount.toStringAsFixed(0)} CDF';
-
-    return Dialog(
-      backgroundColor: palette.panelAlt,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      child: Padding(
-        padding: const EdgeInsets.all(28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 72,
-              height: 72,
-              decoration: BoxDecoration(
-                color: AppColors.cyan.withValues(alpha: 0.15),
-                shape: BoxShape.circle,
+    return Material(
+      color: Colors.transparent,
+      borderRadius: BorderRadius.circular(14),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        splashColor: Colors.white24,
+        child: Ink(
+          height: 76,
+          decoration: BoxDecoration(
+            color: network.bg,
+            borderRadius: BorderRadius.circular(14),
+            boxShadow: [
+              BoxShadow(
+                color: network.bg.withValues(alpha: 0.35),
+                blurRadius: 8,
+                offset: const Offset(0, 4),
               ),
-              child: const Icon(Icons.phone_android_rounded, color: AppColors.cyan, size: 36),
-            ),
-            const SizedBox(height: 20),
-            const Text(
-              'Confirmez sur votre téléphone',
-              style: TextStyle(
-                color: AppColors.text,
-                fontWeight: FontWeight.w900,
-                fontSize: 18,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 12),
-            Text(
-              'Une demande de $amtFmt a été envoyée au numéro $phone.\n\nAcceptez le paiement USSD sur votre téléphone pour créditer votre compte Mbongo.',
-              style: const TextStyle(
-                color: AppColors.textSoft,
-                fontSize: 13.5,
-                height: 1.5,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-              decoration: BoxDecoration(
-                color: AppColors.cyan.withValues(alpha: 0.10),
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.cyan.withValues(alpha: 0.25)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 16,
-                    height: 16,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: AppColors.cyan,
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(14),
+            child: Stack(
+              children: [
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(8),
+                    child: Image.asset(
+                      network.asset,
+                      fit: BoxFit.contain,
+                      errorBuilder: (_, __, ___) => Text(
+                        network.name,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
                     ),
                   ),
-                  const SizedBox(width: 10),
-                  const Text(
-                    'En attente de confirmation…',
-                    style: TextStyle(
-                      color: AppColors.cyan,
-                      fontWeight: FontWeight.w800,
-                      fontSize: 13,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 24),
-            SizedBox(
-              width: double.infinity,
-              child: OutlinedButton(
-                onPressed: onClose,
-                style: OutlinedButton.styleFrom(
-                  side: BorderSide(color: palette.accent.withValues(alpha: 0.4)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
                 ),
-                child: const Text(
-                  'Fermer — je vérifierai dans l\'historique',
-                  style: TextStyle(color: AppColors.textSoft, fontWeight: FontWeight.w700),
-                ),
-              ),
+                if (onTap == null) Container(color: Colors.black26),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

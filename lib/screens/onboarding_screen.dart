@@ -1,3 +1,4 @@
+import '../widgets/common/cadeco_brand.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -26,31 +27,36 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       type: _IllustType.welcome,
       overline: 'Bienvenue sur Mbongo',
       title: 'Votre argent,\nvotre liberté',
-      body: 'La banque mobile CADECO au bout de vos doigts — gérez vos finances en CDF et USD, partout en RDC, 24 h/24.',
+      body:
+          'La banque mobile CADECO au bout de vos doigts — gérez vos finances en CDF et USD, partout en RDC, 24 h/24.',
     ),
     _Slide(
       type: _IllustType.account,
       overline: 'Inscription simple',
       title: 'Ouvert en\n5 minutes',
-      body: 'Un numéro de téléphone suffit pour créer votre compte. Vérification KYC rapide, zéro paperasse.',
+      body:
+          'Un numéro de téléphone suffit pour créer votre compte. Vérification KYC rapide, zéro paperasse.',
     ),
     _Slide(
       type: _IllustType.transfer,
       overline: 'Transferts instantanés',
       title: 'Envoyez\npartout au Congo',
-      body: 'CDF ou USD vers n\'importe quel numéro mobile — vos proches reçoivent en quelques secondes.',
+      body:
+          'CDF ou USD vers n\'importe quel numéro mobile — vos proches reçoivent en quelques secondes.',
     ),
     _Slide(
       type: _IllustType.payments,
       overline: 'Tout en un',
       title: 'Payez toutes\nvos factures',
-      body: 'Airtime, eau, électricité, câble TV, paiement marchand par QR — une seule appli pour tout.',
+      body:
+          'Airtime, eau, électricité, câble TV, paiement marchand par QR — une seule appli pour tout.',
     ),
     _Slide(
       type: _IllustType.security,
       overline: 'Zéro compromis',
       title: 'Sécurité\nde niveau bancaire',
-      body: 'PIN chiffré, biométrie, alertes SMS en temps réel et vérification KYC pour chaque transaction.',
+      body:
+          'PIN chiffré, biométrie, alertes SMS en temps réel et vérification KYC pour chaque transaction.',
     ),
   ];
 
@@ -119,20 +125,14 @@ class _OnboardingScreenState extends State<OnboardingScreen>
     final isLast = _page == _slides.length - 1;
 
     final titleColor = isDark ? Colors.white : AppColors.lightText;
-    final bodyColor = isDark
-        ? Colors.white.withValues(alpha: 0.65)
-        : AppColors.lightSoft;
+    final bodyColor =
+        isDark ? Colors.white.withValues(alpha: 0.65) : AppColors.lightSoft;
     final overlineColor = palette.accent;
-    final skipColor = isDark
-        ? Colors.white.withValues(alpha: 0.45)
-        : AppColors.lightMuted;
+    final skipColor =
+        isDark ? Colors.white.withValues(alpha: 0.45) : AppColors.lightMuted;
 
-    final bgTop = isDark
-        ? const Color(0xFF0A0E1A)
-        : const Color(0xFFF0F4FF);
-    final bgBottom = isDark
-        ? const Color(0xFF111827)
-        : const Color(0xFFFFFFFF);
+    final bgTop = isDark ? const Color(0xFF0A0E1A) : const Color(0xFFF0F4FF);
+    final bgBottom = isDark ? const Color(0xFF111827) : const Color(0xFFFFFFFF);
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
@@ -163,7 +163,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                           shape: BoxShape.circle,
                           gradient: RadialGradient(
                             colors: [
-                              palette.accentStrong.withValues(alpha: isDark ? 0.12 : 0.06),
+                              palette.accentStrong
+                                  .withValues(alpha: isDark ? 0.12 : 0.06),
                               Colors.transparent,
                             ],
                           ),
@@ -180,7 +181,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                           shape: BoxShape.circle,
                           gradient: RadialGradient(
                             colors: [
-                              palette.accent.withValues(alpha: isDark ? 0.08 : 0.05),
+                              palette.accent
+                                  .withValues(alpha: isDark ? 0.08 : 0.05),
                               Colors.transparent,
                             ],
                           ),
@@ -196,28 +198,40 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                           padding: const EdgeInsets.fromLTRB(22, 14, 16, 0),
                           child: Row(
                             children: [
-                              Image.asset(
-                                'assets/images/mbongo_logo.png',
-                                width: 34,
-                                height: 34,
-                                fit: BoxFit.contain,
-                              ),
-                              const SizedBox(width: 9),
-                              Text(
-                                'MBONGO',
-                                style: TextStyle(
-                                  color: palette.accent,
-                                  fontSize: 16,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 1.2,
+                              Expanded(
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Image.asset(
+                                        'assets/images/mbongo_logo.png',
+                                        width: 34,
+                                        height: 34,
+                                        fit: BoxFit.contain,
+                                      ),
+                                      const SizedBox(width: 9),
+                                      Text(
+                                        'MBONGO',
+                                        style: TextStyle(
+                                          color: palette.accent,
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w900,
+                                          letterSpacing: 1.2,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                              const Spacer(),
+                              const SizedBox(width: 12),
                               if (!isLast)
                                 GestureDetector(
                                   onTap: _login,
                                   child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 7),
                                     decoration: BoxDecoration(
                                       borderRadius: BorderRadius.circular(20),
                                       border: Border.all(
@@ -258,7 +272,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
 
                         // ── Bottom nav ─────────────────────────────────
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(24, 0, 24, 28),
+                          padding: const EdgeInsets.fromLTRB(24, 8, 24, 14),
                           child: Column(
                             children: [
                               // Progress dots
@@ -269,16 +283,19 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                                   return GestureDetector(
                                     onTap: () => _goTo(i),
                                     child: AnimatedContainer(
-                                      duration: const Duration(milliseconds: 300),
+                                      duration:
+                                          const Duration(milliseconds: 300),
                                       curve: Curves.easeOutCubic,
-                                      margin: const EdgeInsets.symmetric(horizontal: 3.5),
+                                      margin: const EdgeInsets.symmetric(
+                                          horizontal: 3.5),
                                       width: active ? 28 : 7,
                                       height: 7,
                                       decoration: BoxDecoration(
                                         color: active
                                             ? palette.accentStrong
                                             : (isDark
-                                                ? Colors.white.withValues(alpha: 0.18)
+                                                ? Colors.white
+                                                    .withValues(alpha: 0.18)
                                                 : const Color(0xFFCBD5E1)),
                                         borderRadius: BorderRadius.circular(4),
                                       ),
@@ -286,7 +303,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                                   );
                                 }),
                               ),
-                              const SizedBox(height: 24),
+                              const SizedBox(height: 16),
 
                               // CTA button
                               SizedBox(
@@ -298,36 +315,48 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                                     backgroundColor: palette.accentStrong,
                                     foregroundColor: Colors.white,
                                     elevation: 0,
-                                    shadowColor: palette.accentStrong.withValues(alpha: 0.4),
+                                    shadowColor: palette.accentStrong
+                                        .withValues(alpha: 0.4),
                                     shape: RoundedRectangleBorder(
                                       borderRadius: BorderRadius.circular(18),
                                     ),
                                   ).copyWith(
-                                    elevation: WidgetStateProperty.resolveWith((s) =>
-                                        s.contains(WidgetState.pressed) ? 0 : 4),
-                                    shadowColor: WidgetStateProperty.all(
-                                        palette.accentStrong.withValues(alpha: 0.35)),
+                                    elevation: WidgetStateProperty.resolveWith(
+                                        (s) => s.contains(WidgetState.pressed)
+                                            ? 0
+                                            : 4),
+                                    shadowColor: WidgetStateProperty.all(palette
+                                        .accentStrong
+                                        .withValues(alpha: 0.35)),
                                   ),
                                   child: Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     children: [
-                                      Text(
-                                        isLast ? 'Ouvrir mon compte' : 'Continuer',
-                                        style: const TextStyle(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.3,
+                                      Flexible(
+                                        child: FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          child: Text(
+                                            isLast
+                                                ? 'Ouvrir mon compte'
+                                                : 'Continuer',
+                                            style: const TextStyle(
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: 0.3,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                       if (!isLast) ...[
                                         const SizedBox(width: 8),
-                                        const Icon(Icons.arrow_forward_rounded, size: 18),
+                                        const Icon(Icons.arrow_forward_rounded,
+                                            size: 18),
                                       ],
                                     ],
                                   ),
                                 ),
                               ),
-                              const SizedBox(height: 14),
+                              const SizedBox(height: 12),
 
                               // Login link
                               GestureDetector(
@@ -339,9 +368,19 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                                     fontSize: 14,
                                     fontWeight: FontWeight.w700,
                                     decoration: TextDecoration.underline,
-                                    decorationColor: palette.accent.withValues(alpha: 0.4),
+                                    decorationColor:
+                                        palette.accent.withValues(alpha: 0.4),
                                   ),
                                 ),
+                              ),
+                              const SizedBox(height: 16),
+                              CadecoBrand(
+                                key: const ValueKey('intro-cadeco-brand'),
+                                width: 190,
+                                color: isDark
+                                    ? Colors.white
+                                    : const Color(0xFF0000AF),
+                                animate: false,
                               ),
                             ],
                           ),
@@ -406,10 +445,10 @@ class _SlideView extends StatelessWidget {
       parent: illustAnim,
       curve: const Interval(0.0, 0.7, curve: Curves.easeOutCubic),
     ));
-    final fade = CurvedAnimation(
+    final fade = Tween<double>(begin: 0.4, end: 1).animate(CurvedAnimation(
       parent: illustAnim,
       curve: const Interval(0.0, 0.55, curve: Curves.easeIn),
-    );
+    ));
     final textSlide = Tween<Offset>(
       begin: const Offset(0, 0.08),
       end: Offset.zero,
@@ -417,88 +456,103 @@ class _SlideView extends StatelessWidget {
       parent: illustAnim,
       curve: const Interval(0.30, 1.0, curve: Curves.easeOutCubic),
     ));
-    final textFade = CurvedAnimation(
+    final textFade = Tween<double>(begin: 0.55, end: 1).animate(CurvedAnimation(
       parent: illustAnim,
       curve: const Interval(0.30, 1.0, curve: Curves.easeOut),
-    );
+    ));
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          // Illustration
-          FadeTransition(
-            opacity: fade,
-            child: SlideTransition(
-              position: slideUp,
-              child: _Illustration(
-                type: slide.type,
-                palette: palette,
-                isDark: isDark,
-              ),
-            ),
-          ),
-          const SizedBox(height: 48),
-
-          // Text block
-          FadeTransition(
-            opacity: textFade,
-            child: SlideTransition(
-              position: textSlide,
-              child: Column(
-                children: [
-                  // Overline chip
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: overlineColor.withValues(alpha: isDark ? 0.15 : 0.08),
-                      borderRadius: BorderRadius.circular(20),
-                    ),
-                    child: Text(
-                      slide.overline.toUpperCase(),
-                      style: TextStyle(
-                        color: overlineColor,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: 1.5,
+    return LayoutBuilder(builder: (context, constraints) {
+      final compact = constraints.maxHeight < 470;
+      return SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+              minHeight: math.max(0, constraints.maxHeight - 24)),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              // Illustration
+              FadeTransition(
+                opacity: fade,
+                child: SlideTransition(
+                  position: slideUp,
+                  child: SizedBox(
+                    height: compact ? 150 : 240,
+                    child: FittedBox(
+                      fit: BoxFit.contain,
+                      child: _Illustration(
+                        type: slide.type,
+                        palette: palette,
+                        isDark: isDark,
                       ),
                     ),
                   ),
-                  const SizedBox(height: 14),
-
-                  // Title
-                  Text(
-                    slide.title,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: titleColor,
-                      fontSize: 33,
-                      fontWeight: FontWeight.w900,
-                      height: 1.16,
-                      letterSpacing: -0.5,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-
-                  // Body
-                  Text(
-                    slide.body,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: bodyColor,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      height: 1.65,
-                    ),
-                  ),
-                ],
+                ),
               ),
-            ),
+              SizedBox(height: compact ? 16 : 32),
+
+              // Text block
+              FadeTransition(
+                opacity: textFade,
+                child: SlideTransition(
+                  position: textSlide,
+                  child: Column(
+                    children: [
+                      // Overline chip
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: overlineColor.withValues(
+                              alpha: isDark ? 0.15 : 0.08),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Text(
+                          slide.overline.toUpperCase(),
+                          style: TextStyle(
+                            color: overlineColor,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 1.5,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Title
+                      Text(
+                        slide.title,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: titleColor,
+                          fontSize: compact ? 28 : 33,
+                          fontWeight: FontWeight.w900,
+                          height: 1.16,
+                          letterSpacing: -0.5,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Body
+                      Text(
+                        slide.body,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          color: bodyColor,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                          height: 1.65,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
+        ),
+      );
+    });
   }
 }
 
@@ -573,15 +627,18 @@ class _WelcomeIllustration extends StatelessWidget {
               shape: BoxShape.circle,
               gradient: LinearGradient(
                 colors: [
-                  palette.bannerGradient[0].withValues(alpha: isDark ? 0.92 : 1.0),
-                  palette.bannerGradient.last.withValues(alpha: isDark ? 0.88 : 0.95),
+                  palette.bannerGradient[0]
+                      .withValues(alpha: isDark ? 0.92 : 1.0),
+                  palette.bannerGradient.last
+                      .withValues(alpha: isDark ? 0.88 : 0.95),
                 ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: palette.accentStrong.withValues(alpha: isDark ? 0.40 : 0.28),
+                  color: palette.accentStrong
+                      .withValues(alpha: isDark ? 0.40 : 0.28),
                   blurRadius: 40,
                   offset: const Offset(0, 12),
                 ),
@@ -592,44 +649,6 @@ class _WelcomeIllustration extends StatelessWidget {
               child: Image.asset(
                 'assets/images/mbongo_logo.png',
                 fit: BoxFit.contain,
-              ),
-            ),
-          ),
-          // CADECO badge — bottom right
-          Positioned(
-            bottom: 16,
-            right: 14,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF1E2533) : Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: palette.accent.withValues(alpha: 0.25),
-                ),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.10),
-                    blurRadius: 10,
-                    offset: const Offset(0, 4),
-                  ),
-                ],
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(Icons.verified_rounded, color: palette.accent, size: 13),
-                  const SizedBox(width: 5),
-                  Text(
-                    'CADECO',
-                    style: TextStyle(
-                      color: palette.accent,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 0.8,
-                    ),
-                  ),
-                ],
               ),
             ),
           ),
@@ -686,7 +705,8 @@ class _IconIllustration extends StatelessWidget {
   final MbongoThemePalette palette;
   final bool isDark;
 
-  const _IconIllustration({required this.type, required this.palette, required this.isDark});
+  const _IconIllustration(
+      {required this.type, required this.palette, required this.isDark});
 
   @override
   Widget build(BuildContext context) {
@@ -730,15 +750,18 @@ class _IconIllustration extends StatelessWidget {
               shape: BoxShape.circle,
               gradient: LinearGradient(
                 colors: [
-                  palette.bannerGradient[0].withValues(alpha: isDark ? 0.92 : 1.0),
-                  palette.bannerGradient.last.withValues(alpha: isDark ? 0.86 : 0.95),
+                  palette.bannerGradient[0]
+                      .withValues(alpha: isDark ? 0.92 : 1.0),
+                  palette.bannerGradient.last
+                      .withValues(alpha: isDark ? 0.86 : 0.95),
                 ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
               boxShadow: [
                 BoxShadow(
-                  color: palette.accentStrong.withValues(alpha: isDark ? 0.38 : 0.22),
+                  color: palette.accentStrong
+                      .withValues(alpha: isDark ? 0.38 : 0.22),
                   blurRadius: 36,
                   offset: const Offset(0, 10),
                 ),
@@ -760,7 +783,8 @@ class _IconIllustration extends StatelessWidget {
           Positioned(
             bottom: 20,
             left: 16,
-            child: _SecondaryBadge(type: type, palette: palette, isDark: isDark),
+            child:
+                _SecondaryBadge(type: type, palette: palette, isDark: isDark),
           ),
           // Orbit dots
           _OrbitDots(color: palette.accent, isDark: isDark, radius: 103),
@@ -832,7 +856,8 @@ class _SecondaryBadge extends StatelessWidget {
   final _IllustType type;
   final MbongoThemePalette palette;
   final bool isDark;
-  const _SecondaryBadge({required this.type, required this.palette, required this.isDark});
+  const _SecondaryBadge(
+      {required this.type, required this.palette, required this.isDark});
 
   @override
   Widget build(BuildContext context) {
@@ -866,7 +891,9 @@ class _SecondaryBadge extends StatelessWidget {
           Text(
             label,
             style: TextStyle(
-              color: isDark ? Colors.white.withValues(alpha: 0.5) : const Color(0xFF94A3B8),
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.5)
+                  : const Color(0xFF94A3B8),
               fontSize: 10,
               fontWeight: FontWeight.w600,
             ),
@@ -896,7 +923,8 @@ class _OrbitDots extends StatelessWidget {
   final Color color;
   final bool isDark;
   final double radius;
-  const _OrbitDots({required this.color, required this.isDark, required this.radius});
+  const _OrbitDots(
+      {required this.color, required this.isDark, required this.radius});
 
   @override
   Widget build(BuildContext context) {
@@ -918,7 +946,8 @@ class _OrbitPainter extends CustomPainter {
   final Color color;
   final double opacity;
   final double radius;
-  const _OrbitPainter({required this.color, required this.opacity, required this.radius});
+  const _OrbitPainter(
+      {required this.color, required this.opacity, required this.radius});
 
   @override
   void paint(Canvas canvas, Size size) {

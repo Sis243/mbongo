@@ -1,0 +1,18 @@
+{
+  "version": "1.0.18",
+  "buildNumber": 20,
+  "package": "com.mbongo.app",
+  "date": "2026-12-07",
+  "android": {
+    "url": "/downloads/mbongo-1.0.18.apk",
+    "sha256": "b70821c7d3ed9875bb839ac6fc1dd4dfb2e7116b555cc9167ecafacb5212b36e",
+    "bytes": 90689685,
+    "certificateSha256": "d6115874f88a1e6bd32e18ba8024ef96b7f0953719005eee9fcc1edd8107ca76"
+  },
+  "ios": {
+    "published": false
+  },
+  "googlePlay": {
+    "published": false
+  }
+}

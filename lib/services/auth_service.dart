@@ -10,8 +10,11 @@ class AuthService {
   static const String _biometricEnabledKey = 'mbongo_biometric_enabled';
 
   static const String _profileImagePathKey = 'mbongo_profile_image_path';
+  static const String _profilePhotoPickPendingKey =
+      'mbongo_profile_photo_pick_pending';
   static const String _profileTypeKey = 'mbongo_profile_type';
-  static const String _profilePhotoVerifiedKey = 'mbongo_profile_photo_verified';
+  static const String _profilePhotoVerifiedKey =
+      'mbongo_profile_photo_verified';
 
   static const String _notificationsEnabledKey = 'mbongo_notifications_enabled';
   static const String _darkModeEnabledKey = 'mbongo_dark_mode_enabled';
@@ -19,9 +22,12 @@ class AuthService {
   static const String _selectedLanguageKey = 'mbongo_selected_language';
   static const String _selectedThemeKey = 'mbongo_selected_theme';
   static const String _seenOnboardingKey = 'mbongo_seen_onboarding';
-  static const String _faceRecognitionEnabledKey = 'mbongo_face_recognition_enabled';
-  static const String _livenessCheckEnabledKey = 'mbongo_liveness_check_enabled';
-  static const String _palmRecognitionEnabledKey = 'mbongo_palm_recognition_enabled';
+  static const String _faceRecognitionEnabledKey =
+      'mbongo_face_recognition_enabled';
+  static const String _livenessCheckEnabledKey =
+      'mbongo_liveness_check_enabled';
+  static const String _palmRecognitionEnabledKey =
+      'mbongo_palm_recognition_enabled';
   static const String _nfcPaymentsEnabledKey = 'mbongo_nfc_payments_enabled';
 
   static const String _phoneVerifiedKey = 'mbongo_phone_verified';
@@ -33,7 +39,8 @@ class AuthService {
   static const String _kycDocumentNumberKey = 'mbongo_kyc_document_number';
   static const String _kycSheetNameKey = 'mbongo_kyc_sheet_name';
   static const String _kycStatusKey = 'mbongo_kyc_status';
-  static const String _kycDocumentFrontPathKey = 'mbongo_kyc_document_front_path';
+  static const String _kycDocumentFrontPathKey =
+      'mbongo_kyc_document_front_path';
   static const String _kycDocumentBackPathKey = 'mbongo_kyc_document_back_path';
   static const String _kycRefusalReasonKey = 'mbongo_kyc_refusal_reason';
   static const String _kycSubmittedAtKey = 'mbongo_kyc_submitted_at';
@@ -109,6 +116,16 @@ class AuthService {
   static Future<String?> getProfileImagePath() async {
     final prefs = await SharedPreferences.getInstance();
     return prefs.getString(_profileImagePathKey);
+  }
+
+  static Future<void> setProfilePhotoPickPending(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_profilePhotoPickPendingKey, value);
+  }
+
+  static Future<bool> isProfilePhotoPickPending() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_profilePhotoPickPendingKey) ?? false;
   }
 
   static Future<void> setProfileType(String value) async {
@@ -387,9 +404,27 @@ class AuthService {
     await prefs.remove(_registerDraftPhoneKey);
   }
 
+  /// Forget captured identity images and fields once administration has decided.
+  /// Original gallery files belong to the user and are never deleted here.
+  static Future<void> clearReviewedKycCapture() async {
+    final prefs = await SharedPreferences.getInstance();
+    for (final key in [
+      _kycSelfiePathKey,
+      _kycDocumentFrontPathKey,
+      _kycDocumentBackPathKey,
+      _kycDocumentNumberKey,
+      _kycSheetNameKey,
+      _kycDocumentTypeKey,
+      _kycUploadFailedKey
+    ]) {
+      await prefs.remove(key);
+    }
+  }
+
   static Future<void> clearProfileCache() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove(_profileImagePathKey);
+    await prefs.remove(_profilePhotoPickPendingKey);
     await prefs.remove(_profileTypeKey);
     await prefs.remove(_profilePhotoVerifiedKey);
     await prefs.remove(_kycSubmittedKey);

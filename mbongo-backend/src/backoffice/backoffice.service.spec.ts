@@ -1,8 +1,10 @@
 import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { BackofficeService } from './backoffice.service';
+import { decimal } from '../common/money';
 
 const admin = {
   sub: 'admin-1',
+  sid: 'qa-admin-session',
   phone: '+243000',
   roles: ['ops'],
   permissions: ['REVIEW_KYC'],
@@ -11,46 +13,18 @@ const admin = {
 
 describe('BackofficeService reviewKycSubmission', () => {
   const createService = (submissionStatus = 'SUBMITTED') => {
-    const reviewedSubmission = {
-      id: 'kyc-1',
-      userId: 'user-1',
-      status: 'APPROVED',
-      rejectionReason: null,
-      documents: [],
-      user: {
-        id: 'user-1',
-        name: 'Client',
-        phone: '+243999',
-      },
-    };
-
+    const documents = ['FRONT','BACK','SELFIE'].map(side => ({ id: side, side, reviewStatus: 'VERIFIED', reviewedBy: 'admin-1', reviewReason: null }));
+    const user = { id: 'user-1', name: 'Client', phone: '+243999', email: null, fcmToken: null };
+    const submission = { id: 'kyc-1', userId: 'user-1', documentType: 'Carte nationale', status: submissionStatus, documents, user };
     const tx = {
-      kycSubmission: {
-        update: jest.fn().mockResolvedValue(reviewedSubmission),
-      },
-      auditLog: {
-        create: jest.fn().mockResolvedValue({ id: 'audit-1' }),
-      },
+      kycSubmission: { findUnique: jest.fn().mockResolvedValue(submission), update: jest.fn().mockImplementation(async ({ data }) => ({ ...submission, ...data })) },
+      kycDocument: { update: jest.fn() },
+      auditLog: { create: jest.fn().mockResolvedValue({ id: 'audit-1' }) },
+      userInboxItem: { create: jest.fn().mockResolvedValue({ id: 'notification' }) },
     };
-
-    const prisma = {
-      kycSubmission: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 'kyc-1',
-          userId: 'user-1',
-          status: submissionStatus,
-          user: {
-            id: 'user-1',
-            name: 'Client',
-            phone: '+243999',
-          },
-        }),
-      },
-      $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) => callback(tx)),
-    };
-
-    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, undefined as never, undefined as never);
-    return { service, prisma, tx };
+    const prisma = { $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) => callback(tx)) };
+    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
+    return { service, prisma, tx, submission };
   };
 
   it('approves a submitted KYC file', async () => {
@@ -76,6 +50,24 @@ describe('BackofficeService reviewKycSubmission', () => {
     );
   });
 
+  it('refuses approval when the selfie has not been verified by this reviewer', async () => {
+    const { service, tx, submission } = createService();
+    submission.documents[2].reviewedBy = 'another-reviewer';
+    await expect(service.reviewKycSubmission('kyc-1', { status: 'APPROVED' }, admin)).rejects.toThrow('chaque pièce');
+    expect(tx.kycSubmission.update).not.toHaveBeenCalled();
+  });
+
+  it('stores a precise per-document rejection reason in the customer inbox in the same transaction', async () => {
+    const { service, tx } = createService();
+    await service.reviewKycSubmission('kyc-1', { status: 'REJECTED', rejectionReason: 'Le nom sur la feuille du selfie est illisible.', rejectedDocumentIds: ['SELFIE'] }, admin);
+    expect(tx.userInboxItem.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ userId: 'user-1', type: 'KYC_REJECTED', body: 'Selfie : Le nom sur la feuille du selfie est illisible.' }) }));
+  });
+
+  it('never grants an agent role through KYC approval', async () => {
+    const { service } = createService();
+    await expect(service.reviewKycSubmission('kyc-1', { status: 'APPROVED', userType: 'AGENT' }, admin)).rejects.toThrow('uniquement le compte client');
+  });
+
   it('requires a rejection reason when rejecting', async () => {
     const { service } = createService();
 
@@ -88,8 +80,8 @@ describe('BackofficeService reviewKycSubmission', () => {
     const { service, tx } = createService('APPROVED');
 
     await expect(
-      service.reviewKycSubmission('kyc-1', { status: 'REJECTED', rejectionReason: 'Photo floue' }, admin),
-    ).rejects.toThrow('Seules les soumissions KYC en attente peuvent etre revisees');
+      service.reviewKycSubmission('kyc-1', { status: 'REJECTED', rejectionReason: 'Photo floue', rejectedDocumentIds: ['SELFIE'] }, admin),
+    ).rejects.toThrow('Ce dossier KYC est déjà approuvé');
     expect(tx.kycSubmission.update).not.toHaveBeenCalled();
   });
 });
@@ -101,7 +93,7 @@ describe('BackofficeService admin role safety', () => {
         findUnique: jest.fn(),
       },
     };
-    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
 
     await expect(
       service.createAdminUser({ phone: '+243000', pin: '1234', roleIds: [] }, admin),
@@ -115,7 +107,7 @@ describe('BackofficeService admin role safety', () => {
         findUnique: jest.fn(),
       },
     };
-    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
 
     await expect(
       service.updateAdminRoles('admin-1', { roleIds: [] }, admin),
@@ -135,7 +127,7 @@ describe('BackofficeService admin role safety', () => {
         count: jest.fn(),
       },
     };
-    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
 
     await expect(
       service.upsertAdminRole(
@@ -162,7 +154,7 @@ describe('BackofficeService admin role safety', () => {
         count: jest.fn(),
       },
     };
-    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
 
     await expect(
       service.upsertAdminRole(
@@ -266,7 +258,7 @@ describe('BackofficeService agent cash operations', () => {
         ]),
       },
     };
-    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
 
     await expect(service.getAgentCashOperations()).resolves.toEqual(
       expect.objectContaining({
@@ -291,7 +283,9 @@ describe('BackofficeService agent cash operations', () => {
         create: jest.fn().mockResolvedValue({ id: 'payout-1', amount: 1500 }),
       },
       cashAgent: {
-        update: jest.fn().mockResolvedValue({
+        findUnique: jest.fn().mockResolvedValue({ id: 'agent-1', code: 'AGT-GOMBE-001', commissionBalance: 1500 }),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
           id: 'agent-1',
           code: 'AGT-GOMBE-001',
           commissionBalance: 0,
@@ -311,7 +305,7 @@ describe('BackofficeService agent cash operations', () => {
       },
       $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) => callback(tx)),
     };
-    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
 
     await service.settleCashAgentCommission(
       'agent-1',
@@ -322,7 +316,7 @@ describe('BackofficeService agent cash operations', () => {
     expect(tx.cashAgentCommissionPayout.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          amount: 1500,
+            amount: decimal(1500),
           previousBalance: 1500,
           nextBalance: 0,
           reference: 'PAY-001',
@@ -330,9 +324,9 @@ describe('BackofficeService agent cash operations', () => {
         }),
       }),
     );
-    expect(tx.cashAgent.update).toHaveBeenCalledWith({
-      where: { id: 'agent-1' },
-      data: { commissionBalance: 0 },
+    expect(tx.cashAgent.updateMany).toHaveBeenCalledWith({
+      where: { id: 'agent-1', commissionBalance: 1500 },
+        data: { commissionBalance: { decrement: decimal(1500) } },
     });
     expect(tx.auditLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -351,14 +345,14 @@ describe('BackofficeService agent cash operations', () => {
           commissionBalance: 0,
         }),
       },
-      $transaction: jest.fn(),
+      $transaction: jest.fn(async callback => callback(prisma)),
     };
-    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
 
     await expect(service.settleCashAgentCommission('agent-1', {}, admin)).rejects.toThrow(
       'Aucune commission agent a payer',
     );
-    expect(prisma.$transaction).not.toHaveBeenCalled();
+    expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'Serializable' });
   });
 });
 
@@ -396,7 +390,7 @@ describe('BackofficeService updateAdminEmail', () => {
 describe('BackofficeService getActiveOtp', () => {
   it('returns found:false when no active OTP exists', async () => {
     const prisma = { $queryRaw: jest.fn().mockResolvedValue([]) };
-    const service = new BackofficeService(prisma as never, {} as never, {} as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, {} as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
     await expect(service.getActiveOtp('+243000')).resolves.toEqual({ found: false, phone: '+243000' });
   });
 
@@ -407,9 +401,9 @@ describe('BackofficeService getActiveOtp', () => {
         { code: '123456', purpose: 'login', expiresAt: exp, createdAt: new Date() },
       ]),
     };
-    const service = new BackofficeService(prisma as never, {} as never, {} as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, {} as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
     await expect(service.getActiveOtp('+243000')).resolves.toMatchObject({
-      found: true, phone: '+243000', code: '123456', purpose: 'login',
+      found: true, phone: '+243000', purpose: 'login',
     });
   });
 });
@@ -420,7 +414,7 @@ describe('BackofficeService sendTestPush', () => {
   it('sends directly by token and tags via:token', async () => {
     const fcm = makeFcm();
     const prisma = {};
-    const service = new BackofficeService(prisma as never, {} as never, fcm as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, fcm as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
     const result = await service.sendTestPush({ token: 'fcm-abc' }, 'Test', 'Body');
     expect(fcm.send).toHaveBeenCalledWith({ token: 'fcm-abc', title: 'Test', body: 'Body' });
     expect(result).toMatchObject({ via: 'token', messageId: 'msg-1' });
@@ -431,7 +425,7 @@ describe('BackofficeService sendTestPush', () => {
     const prisma = {
       user: { findUnique: jest.fn().mockResolvedValue({ fcmToken: 'fcm-xyz', name: 'Alice', phone: '+243999' }) },
     };
-    const service = new BackofficeService(prisma as never, {} as never, fcm as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, fcm as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
     const result = await service.sendTestPush({ userId: 'u1' }, 'Hello', 'World');
     expect(fcm.send).toHaveBeenCalledWith({ token: 'fcm-xyz', title: 'Hello', body: 'World' });
     expect(result).toMatchObject({ via: 'userId', user: { name: 'Alice' } });
@@ -439,12 +433,12 @@ describe('BackofficeService sendTestPush', () => {
 
   it('throws NotFoundException when user has no FCM token', async () => {
     const prisma = { user: { findUnique: jest.fn().mockResolvedValue({ fcmToken: null }) } };
-    const service = new BackofficeService(prisma as never, {} as never, makeFcm() as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService(prisma as never, {} as never, makeFcm() as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
     await expect(service.sendTestPush({ userId: 'u1' }, 'T', 'B')).rejects.toThrow(NotFoundException);
   });
 
   it('throws BadRequestException when neither token nor userId is given', async () => {
-    const service = new BackofficeService({} as never, {} as never, makeFcm() as never, null as never, undefined as never, undefined as never);
+    const service = new BackofficeService({} as never, {} as never, makeFcm() as never, { push: jest.fn().mockResolvedValue({}) } as never, undefined as never, undefined as never);
     await expect(service.sendTestPush({}, 'T', 'B')).rejects.toThrow(BadRequestException);
   });
 });

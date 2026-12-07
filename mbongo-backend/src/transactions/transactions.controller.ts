@@ -3,19 +3,24 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { JwtRequestUser } from '../auth/auth.types';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
+import { requireCashAgent } from '../common/business-access';
+import { decimal } from '../common/money';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateAirtimePurchaseDto } from './dto/create-airtime-purchase.dto';
 import { CreateBillPaymentDto } from './dto/create-bill-payment.dto';
 import { CreateDepositDto } from './dto/create-deposit.dto';
 import { CreateInternationalTransferDto } from './dto/create-international-transfer.dto';
-import { CreateMerchantPaymentDto } from './dto/create-merchant-payment.dto';
+import { CreateMerchantPaymentDto, MerchantPaymentQuoteDto } from './dto/create-merchant-payment.dto';
 import { CreateMoneyRequestDto } from './dto/create-money-request.dto';
+import { ApproveMoneyRequestDto } from './dto/approve-money-request.dto';
+import { CashQuoteDto } from './dto/cash-quote.dto';
 import { CreateTransferDto } from './dto/create-transfer.dto';
 import { CreateTvPaymentDto } from './dto/create-tv-payment.dto';
 import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
 import { CreateExchangeDto } from './dto/create-exchange.dto';
 import { CreateWithdrawalCodeDto, RedeemWithdrawalCodeDto } from './dto/create-withdrawal-code.dto';
 import { TransactionsService } from './transactions.service';
+import { AgentCashDepositDto } from './dto/agent-cash-deposit.dto';
 
 @ApiTags('Transactions')
 @ApiBearerAuth('access-token')
@@ -39,18 +44,14 @@ export class TransactionsController {
 
   @Get('agent/payouts')
   async getAgentPayouts(@CurrentUser() user: JwtRequestUser) {
-    const u = await this.prisma.user.findUnique({ where: { id: user.userId } });
-    if (!u) return { payouts: [], total: 0 };
-
-    const agent = await this.prisma.cashAgent.findFirst({ where: { phone: u.phone } });
-    if (!agent) return { payouts: [], total: 0 };
+    const agent = await requireCashAgent(this.prisma, user.userId);
 
     const payouts = await this.prisma.cashAgentCommissionPayout.findMany({
       where: { agentId: agent.id },
       orderBy: { createdAt: 'desc' },
     });
 
-    const total = payouts.reduce((sum, p) => sum + p.amount, 0);
+    const total = payouts.reduce((sum, p) => sum.plus(p.amount), decimal(0)).toNumber();
     return {
       payouts: payouts.map((p) => ({
         id: p.id,
@@ -67,18 +68,14 @@ export class TransactionsController {
 
   @Get('agent/profit-log')
   async getAgentProfitLog(@CurrentUser() user: JwtRequestUser) {
-    const u = await this.prisma.user.findUnique({ where: { id: user.userId } });
-    if (!u) return { commissionBalance: 0, transactions: [], payouts: [] };
-
-    const agent = await this.prisma.cashAgent.findFirst({ where: { phone: u.phone } });
-    if (!agent) return { commissionBalance: 0, transactions: [], payouts: [] };
+    const agent = await requireCashAgent(this.prisma, user.userId);
 
     const [txns, payouts] = await Promise.all([
       this.prisma.transaction.findMany({
         where: { agentId: agent.id },
         orderBy: { createdAt: 'desc' },
         take: 50,
-        select: { id: true, type: true, amount: true, fee: true, currency: true, status: true, createdAt: true, reference: true, senderId: true, receiverId: true },
+        select: { id: true, type: true, amount: true, fee: true, currency: true, status: true, createdAt: true, reference: true, senderId: true, receiverId: true, metadata: true },
       }),
       this.prisma.cashAgentCommissionPayout.findMany({
         where: { agentId: agent.id },
@@ -94,13 +91,11 @@ export class TransactionsController {
       : [];
     const userMap = Object.fromEntries(users.map(u => [u.id, u]));
 
-    const cdfCurrency = await this.prisma.currency.findUnique({ where: { id: 'CDF' } });
-    const cdfRate = cdfCurrency?.rate ?? 2350;
-    const commissionBalanceUSD = Number((agent.commissionBalance / cdfRate).toFixed(2));
-
     return {
       commissionBalance: agent.commissionBalance,
-      commissionBalanceUSD,
+      commissionCurrency: 'CDF',
+      floatAvailable: null,
+      floatStatus: 'NOT_CONFIGURED',
       agentCode: agent.code,
       agentName: agent.name,
       phone: agent.phone,
@@ -112,12 +107,17 @@ export class TransactionsController {
         const isDeposit = t.type.includes('DEPOSIT') || t.type.includes('CASH_IN') || t.type.includes('agent_cashin');
         const clientId = isDeposit ? t.receiverId : t.senderId;
         const client = clientId ? userMap[clientId] : null;
+        let commission: number | null = null;
+        try {
+          const value: unknown = JSON.parse(t.metadata ?? '{}').agentCommission;
+          if (typeof value === 'number' && Number.isFinite(value) && value >= 0) commission = value;
+        } catch { /* Legacy metadata cannot establish an earned commission. */ }
         return {
           id: t.id,
           type: t.type,
           amount: t.amount,
           fee: t.fee,
-          commission: Number((t.fee * 0.5).toFixed(2)),
+          commission,
           currency: t.currency,
           status: t.status,
           createdAt: t.createdAt.toISOString(),
@@ -151,12 +151,27 @@ export class TransactionsController {
     });
   }
 
+  @Post('agent/deposit')
+  agentCashDeposit(@Body() body: AgentCashDepositDto, @CurrentUser() user: JwtRequestUser) {
+    return this.transactionsService.agentCashDeposit(user.userId, body);
+  }
+
   @Post('deposit')
   createDeposit(@Body() body: CreateDepositDto, @CurrentUser() user: JwtRequestUser) {
     return this.transactionsService.createDeposit({
       ...body,
       userId: user.userId,
     });
+  }
+
+  @Post('deposit/quote')
+  quoteDeposit(@Body() body: CashQuoteDto) {
+    return this.transactionsService.quoteDeposit(body.amount, body.currency);
+  }
+
+  @Post('withdrawal-code/quote')
+  quoteWithdrawalCode(@Body() body: CashQuoteDto) {
+    return this.transactionsService.quoteWithdrawalCode(body.amount, body.currency);
   }
 
   @Post('withdraw')
@@ -191,6 +206,11 @@ export class TransactionsController {
     });
   }
 
+  @Post('merchant-quote')
+  quoteMerchantPayment(@Body() body: MerchantPaymentQuoteDto, @CurrentUser() user: JwtRequestUser) {
+    return this.transactionsService.quoteMerchantPayment({ ...body, userId: user.userId });
+  }
+
   @Post('bill-pay')
   createBillPayment(@Body() body: CreateBillPaymentDto, @CurrentUser() user: JwtRequestUser) {
     return this.transactionsService.createBillPayment({
@@ -215,14 +235,24 @@ export class TransactionsController {
     });
   }
 
+  @Get('money-requests')
+  listMoneyRequests(@CurrentUser() user: JwtRequestUser) {
+    return this.transactionsService.listMoneyRequests(user.userId);
+  }
+
+  @Post(':id/cancel-request')
+  cancelMoneyRequest(@Param('id') id: string, @CurrentUser() user: JwtRequestUser) {
+    return this.transactionsService.cancelMoneyRequest(id, user.userId);
+  }
+
   @Get('pending-approvals')
   listPendingApprovals(@CurrentUser() user: JwtRequestUser) {
     return this.transactionsService.listPendingApprovals(user.userId);
   }
 
   @Post(':id/approve')
-  approveRequest(@Param('id') id: string, @CurrentUser() user: JwtRequestUser) {
-    return this.transactionsService.processApproval(id, user.userId, 'approve');
+  approveRequest(@Param('id') id: string, @CurrentUser() user: JwtRequestUser, @Body() body: ApproveMoneyRequestDto) {
+    return this.transactionsService.processApproval(id, user.userId, 'approve', body.expectedFee);
   }
 
   @Post(':id/reject')
@@ -298,6 +328,11 @@ export class TransactionsController {
   @Post('withdrawal-code/redeem')
   redeemWithdrawalCode(@Body() body: RedeemWithdrawalCodeDto, @CurrentUser() user: JwtRequestUser) {
     return this.transactionsService.redeemWithdrawalCode(body, user.userId);
+  }
+
+  @Post('withdrawal-code/preview')
+  previewWithdrawalCode(@Body() body: RedeemWithdrawalCodeDto, @CurrentUser() user: JwtRequestUser) {
+    return this.transactionsService.previewWithdrawalCode(body.code, user.userId);
   }
 
   @Get('withdrawal-code/mine')

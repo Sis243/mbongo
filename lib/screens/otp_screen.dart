@@ -65,7 +65,6 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
   @override
   Widget build(BuildContext context) {
     final palette = MbongoThemeController.current;
-    final displayPhone = widget.phone.isEmpty ? '—' : widget.phone;
 
     return AppScaffold(
       title: 'Vérification OTP',
@@ -89,7 +88,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
                   SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'SMS indisponible. Contactez le support Mbongo pour obtenir votre code.',
+                      'Envoi du code indisponible. Réessayez plus tard.',
                       style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w700, fontSize: 13),
                     ),
                   ),
@@ -138,7 +137,7 @@ class _OtpScreenState extends ConsumerState<OtpScreen> {
               children: [
                 const Text('Code de vérification', style: TextStyle(color: AppColors.text, fontSize: 20, fontWeight: FontWeight.w900)),
                 const SizedBox(height: 6),
-                Text('Entrez le code envoyé au $displayPhone.', style: const TextStyle(color: AppColors.textSoft, fontSize: 13, fontWeight: FontWeight.w600)),
+                Text('Entrez le code reçu par SMS au ${widget.phone}.', style: const TextStyle(color: AppColors.textSoft, fontSize: 13, fontWeight: FontWeight.w600)),
               ],
             ),
           ),

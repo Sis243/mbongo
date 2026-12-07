@@ -56,3 +56,24 @@ app.*.map.json
 # Local screenshots
 android_runtime*.png
 emulator-*.png
+/*-local.log
+
+# Local release staging and artifacts
+.release/
+.vercel
+/.qa/
+
+# Private configuration, account exports and signing material
+**/.env*
+!**/.env*.example
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.dump
+*.apk
+*.aab
+/exports/
+/.agents/
+/.codex/
+/.aws/

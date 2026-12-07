@@ -1,4 +1,9 @@
 import 'dart:typed_data';
+import 'services/initial_payment_link.dart';
+
+import 'features/auth/presentation/auth_notifier.dart';
+import 'features/notifications/presentation/notifications_provider.dart';
+import 'services/fcm_service.dart';
 
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -12,6 +17,7 @@ import 'core/theme/mbongo_theme.dart';
 import 'features/wallet/presentation/wallet_notifier.dart';
 import 'firebase_options.dart';
 import 'providers/pending_tab_provider.dart';
+import 'widgets/common/app_update_gate.dart';
 
 // Container partagé entre main (FCM) et ProviderScope
 final _container = ProviderContainer();
@@ -21,13 +27,13 @@ final _localNotifications = FlutterLocalNotificationsPlugin();
 // tick-tick: wait 0ms, vibrate 150ms, pause 100ms, vibrate 150ms
 final _vibrationPattern = Int64List.fromList([0, 150, 100, 150]);
 
-// v2 forces channel re-creation with the bundled sound on existing installs
+// A new channel installs the voice sound on devices with an older channel.
 final _androidChannel = AndroidNotificationChannel(
-  'mbongo_channel_v2',
+  'mbongo_voice_v3',
   'MBONGO',
   description: 'Notifications de transactions et alertes MBONGO.',
   importance: Importance.high,
-  sound: const RawResourceAndroidNotificationSound('mbongo_notif'),
+  sound: const RawResourceAndroidNotificationSound('mbongo_voice'),
   enableVibration: true,
   vibrationPattern: Int64List.fromList([0, 150, 100, 150]),
 );
@@ -66,6 +72,7 @@ Future<void> _initLocalNotifications() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await InitialPaymentLink.initialize();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
   FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
   await _initLocalNotifications();
@@ -83,6 +90,7 @@ Future<void> main() async {
 
   FirebaseMessaging.onMessage.listen((RemoteMessage message) {
     final notification = message.notification;
+    _container.invalidate(notificationsProvider);
     if (notification == null) return;
     final type = message.data['type'] as String? ?? '';
 
@@ -103,13 +111,13 @@ Future<void> main() async {
           importance: Importance.high,
           priority: Priority.high,
           icon: '@mipmap/ic_launcher',
-          sound: const RawResourceAndroidNotificationSound('mbongo_notif'),
+          sound: const RawResourceAndroidNotificationSound('mbongo_voice'),
           enableVibration: true,
           vibrationPattern: _vibrationPattern,
           playSound: true,
         ),
         iOS: const DarwinNotificationDetails(
-          sound: 'mbongo_notif.wav',
+          sound: 'mbongo_voice.wav',
           presentSound: true,
           presentAlert: true,
           presentBadge: true,
@@ -119,14 +127,44 @@ Future<void> main() async {
     );
   });
 
-  runApp(UncontrolledProviderScope(container: _container, child: const MbongoApp()));
+  runApp(UncontrolledProviderScope(
+      container: _container, child: const MbongoApp()));
 }
 
-class MbongoApp extends ConsumerWidget {
+class MbongoApp extends ConsumerStatefulWidget {
   const MbongoApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<MbongoApp> createState() => _MbongoAppState();
+}
+
+class _MbongoAppState extends ConsumerState<MbongoApp>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    ref.listenManual(authProvider, (previous, next) {
+      next.whenData((user) => ref.read(fcmServiceProvider).bindUser(user?.id));
+    }, fireImmediately: true);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(fcmServiceProvider).syncCurrentToken();
+      ref.invalidate(notificationsProvider);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final router = ref.watch(routerProvider);
 
     return ValueListenableBuilder<String>(
@@ -140,6 +178,13 @@ class MbongoApp extends ConsumerWidget {
               debugShowCheckedModeBanner: false,
               theme: AppTheme.light(darkMode: darkMode),
               routerConfig: router,
+              builder: (context, child) => AppUpdateGate(
+                navigatorKey: router.routerDelegate.navigatorKey,
+                navigation: router.routeInformationProvider,
+                canPrompt: () => !{'/splash', '/onboarding'}
+                    .contains(router.routeInformationProvider.value.uri.path),
+                child: child ?? const SizedBox.shrink(),
+              ),
             );
           },
         );

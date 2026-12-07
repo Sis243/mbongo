@@ -66,6 +66,7 @@ class AuthRepository {
     required String name,
     required String phone,
     required String pin,
+    required String otpCode,
     String? email,
     String? referralCode,
   }) async {
@@ -76,7 +77,8 @@ class AuthRepository {
         'name': name,
         'phone': phone,
         'pin': pin,
-        if (email != null && email.isNotEmpty) 'email': email,
+        'otpCode': otpCode,
+        if (email != null && email.trim().isNotEmpty) 'email': email.trim().toLowerCase(),
         if (fcmToken != null) 'fcmToken': fcmToken,
         if (referralCode != null && referralCode.isNotEmpty) 'referralCode': referralCode,
       },
@@ -103,6 +105,14 @@ class AuthRepository {
   }
 
   Future<void> logout() async {
+    try {
+      final token = await _getFcmToken();
+      if (token != null) {
+        await _client.post('/users/me/push-token/remove', {'token': token});
+      }
+    } catch (_) {
+      // Logout remains available without a network connection.
+    }
     try {
       final refreshToken = await _storage.getRefreshToken();
       if (refreshToken != null && refreshToken.isNotEmpty) {
@@ -149,6 +159,8 @@ class AuthRepository {
       'currentPin': currentPin,
       'newPin': newPin,
     });
+    await _storage.clearBioCredentials();
+    await _storage.clearSession();
   }
 
   Future<AppUser> updateProfile({String? name, String? email}) async {

@@ -29,6 +29,7 @@ class AuthNotifier extends AsyncNotifier<AppUser?> {
     required String name,
     required String phone,
     required String pin,
+    required String otpCode,
     String? email,
     String? referralCode,
   }) async {
@@ -38,6 +39,7 @@ class AuthNotifier extends AsyncNotifier<AppUser?> {
             name: name,
             phone: phone,
             pin: pin,
+            otpCode: otpCode,
             email: email,
             referralCode: referralCode,
           );
@@ -69,6 +71,7 @@ class AuthNotifier extends AsyncNotifier<AppUser?> {
           currentPin: currentPin,
           newPin: newPin,
         );
+    state = const AsyncData(null);
   }
 
   Future<void> updateProfile({String? name, String? email}) async {

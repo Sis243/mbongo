@@ -35,7 +35,7 @@ class _AgentsScreenState extends ConsumerState<AgentsScreen> {
   }
 
   String _fmt(num v) {
-    return v.toStringAsFixed(0).replaceAllMapped(
+    return v.toStringAsFixed(2).replaceAllMapped(
           RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
           (m) => '${m[1]} ',
         );

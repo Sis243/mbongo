@@ -4,6 +4,9 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/api/dio_client.dart';
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/money.dart';
+import '../../services/cash_operation_session.dart';
+import '../../widgets/common/cash_fee_confirmation.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
 
@@ -11,16 +14,18 @@ class CinetpayDepositScreen extends ConsumerStatefulWidget {
   const CinetpayDepositScreen({super.key});
 
   @override
-  ConsumerState<CinetpayDepositScreen> createState() => _CinetpayDepositScreenState();
+  ConsumerState<CinetpayDepositScreen> createState() =>
+      _CinetpayDepositScreenState();
 }
 
 class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
   final _amountCtrl = TextEditingController();
-  String _currency = 'XOF';
+  String _currency = 'CDF';
+  final _operation = CashOperationSession();
   bool _loading = false;
   String? _error;
 
-  static const _currencies = ['XOF', 'XAF', 'CDF', 'GNF', 'USD'];
+  static const _currencies = ['CDF', 'USD'];
 
   @override
   void dispose() {
@@ -29,8 +34,9 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
   }
 
   Future<void> _initiate() async {
-    final raw = _amountCtrl.text.trim();
-    final amount = double.tryParse(raw.replaceAll(',', '.'));
+    if (_loading) return;
+    final currency = _currency;
+    final amount = Money.parse(_amountCtrl.text);
     if (amount == null || amount <= 0) {
       setState(() => _error = 'Veuillez saisir un montant valide.');
       return;
@@ -41,13 +47,30 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
     });
     try {
       final client = ref.read(dioClientProvider);
-      final res = await client.post('/transactions/deposit/cinetpay', {
+      final quote =
+          await _operation.prepare(client, '/transactions/deposit/quote', {
         'amount': amount,
-        'currency': _currency,
+        'currency': currency,
       });
+      if (!mounted) return;
+      if (!await confirmCashFees(context, quote) || !mounted) return;
+      final res =
+          await _operation.submit(client, '/transactions/deposit/cinetpay');
+      if (res['status'] == 'SUCCESS') {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content:
+                Text('Ce dépôt a déjà été confirmé. Consultez votre solde.')));
+        Navigator.pop(context);
+        return;
+      }
+      if (res['status'] != 'PENDING') {
+        throw StateError('Paiement non confirmé. Consultez votre historique.');
+      }
       final paymentUrl = res['paymentUrl'] as String?;
       if (paymentUrl == null || paymentUrl.isEmpty) {
-        throw Exception('URL de paiement introuvable.');
+        throw StateError(
+            'Paiement en cours de vérification. Consultez votre historique avant de recommencer.');
       }
       final uri = Uri.parse(paymentUrl);
       if (!await launchUrl(uri, mode: LaunchMode.externalApplication)) {
@@ -66,6 +89,7 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
         Navigator.pop(context);
       }
     } catch (e) {
+      if (!mounted) return;
       setState(() => _error = e.toString().replaceAll('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -96,7 +120,8 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
               decoration: BoxDecoration(
                 color: palette.panelAlt,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: AppColors.gold.withValues(alpha: 0.25)),
+                border:
+                    Border.all(color: AppColors.gold.withValues(alpha: 0.25)),
               ),
               child: Row(
                 children: [
@@ -107,7 +132,8 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
                       color: AppColors.gold.withValues(alpha: 0.13),
                       borderRadius: BorderRadius.circular(15),
                     ),
-                    child: const Icon(Icons.credit_card_rounded, color: AppColors.gold, size: 26),
+                    child: const Icon(Icons.credit_card_rounded,
+                        color: AppColors.gold, size: 26),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -151,7 +177,8 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
             const SizedBox(height: 8),
             TextField(
               controller: _amountCtrl,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType:
+                  const TextInputType.numberWithOptions(decimal: true),
               style: const TextStyle(
                 color: AppColors.text,
                 fontSize: 22,
@@ -168,15 +195,18 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
                 fillColor: palette.panelAlt,
                 border: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: AppColors.border.withValues(alpha: 0.3)),
+                  borderSide: BorderSide(
+                      color: AppColors.border.withValues(alpha: 0.3)),
                 ),
                 enabledBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
-                  borderSide: BorderSide(color: AppColors.border.withValues(alpha: 0.3)),
+                  borderSide: BorderSide(
+                      color: AppColors.border.withValues(alpha: 0.3)),
                 ),
                 focusedBorder: OutlineInputBorder(
                   borderRadius: BorderRadius.circular(14),
-                  borderSide: const BorderSide(color: AppColors.gold, width: 1.5),
+                  borderSide:
+                      const BorderSide(color: AppColors.gold, width: 1.5),
                 ),
                 suffixText: _currency,
                 suffixStyle: const TextStyle(
@@ -184,7 +214,8 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
                   fontWeight: FontWeight.w800,
                   fontSize: 16,
                 ),
-                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
               ),
             ),
             const SizedBox(height: 16),
@@ -208,12 +239,17 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
                   onTap: () => setState(() => _currency = c),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 150),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                     decoration: BoxDecoration(
-                      color: selected ? AppColors.gold.withValues(alpha: 0.15) : palette.panelAlt,
+                      color: selected
+                          ? AppColors.gold.withValues(alpha: 0.15)
+                          : palette.panelAlt,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(
-                        color: selected ? AppColors.gold : AppColors.border.withValues(alpha: 0.3),
+                        color: selected
+                            ? AppColors.gold
+                            : AppColors.border.withValues(alpha: 0.3),
                         width: selected ? 1.5 : 1,
                       ),
                     ),
@@ -237,12 +273,14 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
               decoration: BoxDecoration(
                 color: AppColors.cyan.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: AppColors.cyan.withValues(alpha: 0.2)),
+                border:
+                    Border.all(color: AppColors.cyan.withValues(alpha: 0.2)),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Icon(Icons.info_outline_rounded, color: AppColors.cyan, size: 18),
+                  const Icon(Icons.info_outline_rounded,
+                      color: AppColors.cyan, size: 18),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
@@ -267,11 +305,13 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
                 decoration: BoxDecoration(
                   color: AppColors.red.withValues(alpha: 0.08),
                   borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppColors.red.withValues(alpha: 0.2)),
+                  border:
+                      Border.all(color: AppColors.red.withValues(alpha: 0.2)),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.error_outline_rounded, color: AppColors.red, size: 18),
+                    const Icon(Icons.error_outline_rounded,
+                        color: AppColors.red, size: 18),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
@@ -297,19 +337,23 @@ class _CinetpayDepositScreenState extends ConsumerState<CinetpayDepositScreen> {
                 style: ElevatedButton.styleFrom(
                   backgroundColor: AppColors.gold,
                   foregroundColor: Colors.black,
-                  disabledBackgroundColor: AppColors.gold.withValues(alpha: 0.4),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  disabledBackgroundColor:
+                      AppColors.gold.withValues(alpha: 0.4),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16)),
                   elevation: 0,
                 ),
                 child: _loading
                     ? const SizedBox(
                         width: 22,
                         height: 22,
-                        child: CircularProgressIndicator(color: Colors.black, strokeWidth: 2.5),
+                        child: CircularProgressIndicator(
+                            color: Colors.black, strokeWidth: 2.5),
                       )
                     : const Text(
                         'Payer avec CinetPay',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16),
+                        style: TextStyle(
+                            fontWeight: FontWeight.w800, fontSize: 16),
                       ),
               ),
             ),

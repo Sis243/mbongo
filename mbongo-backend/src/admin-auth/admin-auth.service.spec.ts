@@ -1,3 +1,4 @@
+import { credentialVersion } from './credential-version';
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma/prisma.service';
@@ -32,7 +33,7 @@ describe('AdminAuthService', () => {
 
 describe('AdminAuthService login audit', () => {
   const createService = (admin: unknown) => {
-    const prisma = {
+    const prisma = { adminSession: { create: jest.fn().mockResolvedValue({ id: 'session-test' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       adminUser: {
         findUnique: jest.fn().mockResolvedValue(admin),
       },
@@ -114,7 +115,7 @@ describe('AdminAuthService login audit', () => {
 
 describe('AdminAuthService getMe', () => {
   const createService = (admin: unknown) => {
-    const prisma = {
+    const prisma = { adminSession: { create: jest.fn().mockResolvedValue({ id: 'session-test' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       adminUser: {
         findUnique: jest.fn().mockResolvedValue(admin),
       },
@@ -155,6 +156,8 @@ describe('AdminAuthService getMe', () => {
     });
 
     await expect(service.getMe('admin-1')).resolves.toEqual({
+      needsPasswordChange: true,
+      totpEnabled: undefined,
       id: 'admin-1',
       phone: '+243000',
       email: 'admin@mbongo.cd',
@@ -181,7 +184,7 @@ describe('AdminAuthService getMe', () => {
 
 describe('AdminAuthService forgotPin', () => {
   const makeService = (admin: unknown, brevoSpy?: jest.Mock) => {
-    const prisma = {
+    const prisma = { adminSession: { create: jest.fn().mockResolvedValue({ id: 'session-test' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       adminUser: { findUnique: jest.fn().mockResolvedValue(admin) },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
     };
@@ -219,10 +222,10 @@ describe('AdminAuthService forgotPin', () => {
 
 describe('AdminAuthService resetPin', () => {
   const makeService = (admin: unknown, jwtVerifyResult: unknown) => {
-    const prisma = {
+    const prisma = { adminSession: { create: jest.fn().mockResolvedValue({ id: 'session-test' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
       adminUser: {
         findUnique: jest.fn().mockResolvedValue(admin),
-        update: jest.fn().mockResolvedValue({}),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
       },
       auditLog: { create: jest.fn().mockResolvedValue({}) },
     };
@@ -231,7 +234,7 @@ describe('AdminAuthService resetPin', () => {
   };
 
   it('throws when token is expired or invalid', async () => {
-    const prisma = { adminUser: {}, auditLog: {} };
+    const prisma = { adminSession: { create: jest.fn().mockResolvedValue({ id: 'session-test' }), updateMany: jest.fn().mockResolvedValue({ count: 1 }) }, adminUser: {}, auditLog: {} };
     const jwt = { verify: jest.fn().mockImplementation(() => { throw new Error('jwt expired'); }) };
     const svc = new AdminAuthService(prisma as never, jwt as never);
     await expect(svc.resetPin('bad-token', '1234')).rejects.toThrow('Lien de réinitialisation invalide ou expiré');
@@ -242,15 +245,26 @@ describe('AdminAuthService resetPin', () => {
     await expect(service.resetPin('token', '1234')).rejects.toThrow('Lien de réinitialisation invalide');
   });
 
+  it('refuses a stale reset link and a concurrent second use', async () => {
+    const admin = { id: 'a1', isActive: true, phone: '+243000', pinHash: 'old', totpEnabled: false, totpSecret: null };
+    const { service, prisma } = makeService(admin, { sub: 'a1', type: 'admin-pin-reset', credentialVersion: 'stale' });
+    await expect(service.resetPin('token', 'Ma phrase secrete de test!')).rejects.toThrow('Lien déjà utilisé ou révoqué');
+    expect(prisma.adminUser.updateMany).not.toHaveBeenCalled();
+    const current = makeService(admin, { sub: 'a1', type: 'admin-pin-reset', credentialVersion: credentialVersion(admin) });
+    current.prisma.adminUser.updateMany.mockResolvedValue({ count: 0 });
+    await expect(current.service.resetPin('token', 'Ma phrase secrete de test!')).rejects.toThrow('Lien déjà utilisé ou révoqué');
+    expect(current.prisma.auditLog.create).not.toHaveBeenCalled();
+  });
+
   it('updates pinHash and audits on valid token', async () => {
     const { service, prisma } = makeService(
-      { id: 'a1', isActive: true, phone: '+243000' },
-      { sub: 'a1', type: 'admin-pin-reset' },
+      { id: 'a1', isActive: true, phone: '+243000', pinHash: 'old', totpEnabled: false, totpSecret: null },
+      { sub: 'a1', type: 'admin-pin-reset', credentialVersion: credentialVersion({ pinHash: 'old', totpEnabled: false, totpSecret: null }) },
     );
 
-    await expect(service.resetPin('valid-token', '5678')).resolves.toEqual({ success: true });
-    expect(prisma.adminUser.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: 'a1' } }),
+    await expect(service.resetPin('valid-token', 'Ma phrase secrete de test!')).resolves.toEqual({ success: true });
+    expect(prisma.adminUser.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ id: 'a1', pinHash: 'old', isActive: true }) }),
     );
     expect(prisma.auditLog.create).toHaveBeenCalledWith(
       expect.objectContaining({

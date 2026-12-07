@@ -8,12 +8,13 @@ import '../../core/api/dio_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../core/utils/money.dart';
-import '../../features/auth/presentation/auth_notifier.dart';
 import '../../features/wallet/presentation/wallet_notifier.dart';
 import '../../widgets/cards/wallet_card.dart';
 import '../../widgets/common/mbongo_money_particles.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
 import '../../models/account_model.dart';
+import '../../services/payment_link_session.dart';
+import 'payment_link_checkout_screen.dart';
 
 class PaymentLinksScreen extends ConsumerStatefulWidget {
   const PaymentLinksScreen({super.key});
@@ -27,6 +28,9 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
   final reasonController = TextEditingController();
   String? _generatedLink;
   bool _copied = false;
+  bool _saving = false;
+  String? _currency;
+  String? _loadError;
   List<Map<String, dynamic>> _savedLinks = [];
 
   @override
@@ -45,64 +49,92 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
   Future<void> _loadSavedLinks() async {
     try {
       final res = await ref.read(dioClientProvider).get('/payment-links/my');
-      final list = (res['links'] as List? ?? []).map((e) => Map<String, dynamic>.from(e as Map)).toList();
-      if (mounted) setState(() => _savedLinks = list);
-    } catch (_) {}
-  }
-
-  Future<void> _saveToBackend(String title, double amount, String currency, String description) async {
-    try {
-      await ref.read(dioClientProvider).post('/payment-links', {
-        'title': title,
-        'amount': amount,
-        'currency': currency,
-        'description': description,
-      });
-      await _loadSavedLinks();
-    } catch (_) {}
+      final list = (res['links'] as List? ?? [])
+          .map((e) => Map<String, dynamic>.from(e as Map))
+          .toList();
+      if (mounted) {
+        setState(() {
+          _savedLinks = list;
+          _loadError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _loadError = error.toString());
+    }
   }
 
   Future<void> _deleteLink(String id) async {
     try {
       await ref.read(dioClientProvider).delete('/payment-links/$id');
       await _loadSavedLinks();
-    } catch (_) {}
+    } catch (error) {
+      if (mounted) _toast(error.toString());
+    }
   }
 
-  void _generate() {
-    final user = ref.read(authProvider).valueOrNull;
-    final walletData = ref.read(walletProvider).valueOrNull;
-    final currency = walletData?.currency ?? 'CDF';
-
-    if (user == null) {
-      _toast('Session expirée. Reconnectez-vous.');
+  Future<void> _generate() async {
+    if (_saving) return;
+    final currency =
+        _currency ?? ref.read(walletProvider).valueOrNull?.currency ?? 'CDF';
+    final amount = Money.parse(amountController.text);
+    final title = reasonController.text.trim();
+    if (amount == null || title.isEmpty) {
+      _toast('Saisissez un montant valide et un motif.');
       return;
     }
+    setState(() => _saving = true);
+    try {
+      final link = await ref.read(dioClientProvider).post('/payment-links', {
+        'title': title,
+        'amount': amount,
+        'currency': currency,
+        'description': title
+      });
+      if (link['id'] is! String || link['paymentUrl'] is! String) {
+        throw StateError('La création du lien n’est pas confirmée.');
+      }
+      if (!mounted) return;
+      setState(() {
+        _generatedLink = (link['publicUrl'] ?? link['paymentUrl']) as String;
+        _copied = false;
+      });
+      await _loadSavedLinks();
+    } catch (error) {
+      if (mounted) _toast(error.toString());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
 
-    final amountText = amountController.text.trim().replaceAll(',', '.');
-    final amount = double.tryParse(amountText);
-    if (amount == null || amount <= 0) {
-      _toast('Veuillez saisir un montant valide.');
+  Future<void> _openLink() async {
+    var enteredLink = '';
+    final raw = await showDialog<String>(
+        context: context,
+        builder: (context) => AlertDialog(
+              title: const Text('Payer un lien'),
+              content: TextField(
+                  onChanged: (value) => enteredLink = value,
+                  decoration: const InputDecoration(labelText: 'Lien MBONGO')),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Annuler')),
+                FilledButton(
+                    onPressed: () => Navigator.pop(context, enteredLink),
+                    child: const Text('Ouvrir'))
+              ],
+            ));
+    if (raw == null || !mounted) return;
+    final id = paymentLinkId(raw);
+    if (id == null) {
+      _toast('Lien MBONGO invalide ou ancien lien sans identifiant.');
       return;
     }
-
-    if (reasonController.text.trim().isEmpty) {
-      _toast('Veuillez saisir un motif.');
-      return;
-    }
-
-    final phone = Uri.encodeComponent(user.phone);
-    final reason = Uri.encodeComponent(reasonController.text.trim());
-    final link =
-        'https://mbongo.app/pay?to=$phone&amount=${amount.toStringAsFixed(2)}&currency=$currency&reason=$reason';
-
-    setState(() {
-      _generatedLink = link;
-      _copied = false;
-    });
-
-    // Persist to backend
-    _saveToBackend(reasonController.text.trim(), amount, currency, reasonController.text.trim());
+    await Navigator.push(
+        context,
+        MaterialPageRoute<void>(
+            builder: (_) => PaymentLinkCheckoutScreen(linkId: id)));
+    if (mounted) await _loadSavedLinks();
   }
 
   Future<void> _copyLink() async {
@@ -139,14 +171,15 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
   Widget build(BuildContext context) {
     final palette = MbongoThemeController.current;
     final walletData = ref.watch(walletProvider).valueOrNull;
-    final currency = walletData?.currency ?? 'CDF';
+    final currency = _currency ?? walletData?.currency ?? 'CDF';
+    final knownBalance = walletData?.balanceFor(currency);
     final selectedWallet = walletData != null
         ? AccountModel(
             id: walletData.id,
-            type: 'Portefeuille ${walletData.currency}',
-            currency: walletData.currency,
-            number: 'MBONGO-${walletData.currency}',
-            balance: walletData.balance,
+            type: 'Portefeuille $currency',
+            currency: currency,
+            number: 'MBONGO-$currency',
+            balance: knownBalance ?? 0,
             selected: true,
           )
         : AccountModel(
@@ -182,82 +215,126 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
               ),
             ),
             SafeArea(
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  _buildHeaderCard(palette),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'Portefeuille selectionne',
-                    style: TextStyle(
-                      color: AppColors.text,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  WalletCard(
-                    wallet: selectedWallet,
-                    gradient: selectedWallet.currency == 'CDF'
-                        ? palette.cardGradient
-                        : [palette.cardGradient.first, palette.accentStrong],
-                  ),
-                  const SizedBox(height: 18),
-                  if (_generatedLink == null) ...[
-                    _buildFormCard(palette, currency),
-                    const SizedBox(height: 18),
-                    ElevatedButton(
-                      onPressed: _generate,
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: palette.accentStrong,
-                      ),
-                      child: const Text('Generer le lien'),
-                    ),
-                  ] else ...[
-                    _buildResultCard(palette, currency),
-                    const SizedBox(height: 10),
-                    Row(children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _copyLink,
-                          icon: Icon(_copied ? Icons.check_rounded : Icons.copy_rounded, size: 18),
-                          label: Text(_copied ? 'Copié !' : 'Copier'),
-                          style: OutlinedButton.styleFrom(
-                            foregroundColor: _copied ? AppColors.green : palette.accent,
-                            side: BorderSide(color: _copied ? AppColors.green : palette.accent),
-                          ),
+              child: RefreshIndicator(
+                  onRefresh: _loadSavedLinks,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      _buildHeaderCard(palette),
+                      TextButton.icon(
+                          onPressed: _openLink,
+                          icon: const Icon(Icons.payment),
+                          label: const Text('Payer un lien reçu')),
+                      if (_loadError != null)
+                        Text(_loadError!,
+                            style: const TextStyle(color: Colors.red)),
+                      const SizedBox(height: 18),
+                      const Text(
+                        'Portefeuille selectionne',
+                        style: TextStyle(
+                          color: AppColors.text,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
                         ),
                       ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: _reset,
-                          child: const Text('Nouveau lien'),
+                      const SizedBox(height: 14),
+                      if (knownBalance != null)
+                        WalletCard(
+                          wallet: selectedWallet,
+                          gradient: selectedWallet.currency == 'CDF'
+                              ? palette.cardGradient
+                              : [
+                                  palette.cardGradient.first,
+                                  palette.accentStrong
+                                ],
                         ),
-                      ),
-                    ]),
-                  ],
-                  const SizedBox(height: 18),
-                  _buildInfoCard(palette),
-                  if (_savedLinks.isNotEmpty) ...[
-                    const SizedBox(height: 24),
-                    const Text(
-                      'Liens sauvegardés',
-                      style: TextStyle(color: AppColors.text, fontSize: 18, fontWeight: FontWeight.w800),
-                    ),
-                    const SizedBox(height: 12),
-                    ..._savedLinks.map((link) => _SavedLinkTile(
-                          link: link,
-                          palette: palette,
-                          onDelete: () => _deleteLink(link['id'] as String),
-                          onShare: () => Share.share(
-                            'Paiement MBONGO\n${link['title'] ?? ''}\n\nhttps://mbongo.app/pay?to=&amount=${link['amount']}&currency=${link['currency']}&reason=${Uri.encodeComponent(link['description'] ?? '')}',
-                            subject: 'Lien de paiement MBONGO',
+                      if (knownBalance == null)
+                        const Text('Solde indisponible'),
+                      const SizedBox(height: 18),
+                      if (_generatedLink == null) ...[
+                        DropdownButtonFormField<String>(
+                            initialValue: currency,
+                            decoration: const InputDecoration(
+                                labelText: 'Devise du lien'),
+                            items: const [
+                              DropdownMenuItem(
+                                  value: 'CDF', child: Text('CDF')),
+                              DropdownMenuItem(value: 'USD', child: Text('USD'))
+                            ],
+                            onChanged: _saving
+                                ? null
+                                : (value) => setState(() {
+                                      _currency = value;
+                                      amountController.clear();
+                                    })),
+                        const SizedBox(height: 14),
+                        _buildFormCard(palette, currency),
+                        const SizedBox(height: 18),
+                        ElevatedButton(
+                          onPressed: _saving ? null : _generate,
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: palette.accentStrong,
                           ),
-                        )),
-                  ],
-                ],
-              ),
+                          child:
+                              Text(_saving ? 'Création...' : 'Generer le lien'),
+                        ),
+                      ] else ...[
+                        _buildResultCard(palette, currency),
+                        const SizedBox(height: 10),
+                        Row(children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: _copyLink,
+                              icon: Icon(
+                                  _copied
+                                      ? Icons.check_rounded
+                                      : Icons.copy_rounded,
+                                  size: 18),
+                              label: Text(_copied ? 'Copié !' : 'Copier'),
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor:
+                                    _copied ? AppColors.green : palette.accent,
+                                side: BorderSide(
+                                    color: _copied
+                                        ? AppColors.green
+                                        : palette.accent),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton(
+                              onPressed: _reset,
+                              child: const Text('Nouveau lien'),
+                            ),
+                          ),
+                        ]),
+                      ],
+                      const SizedBox(height: 18),
+                      _buildInfoCard(palette),
+                      if (_savedLinks.isNotEmpty) ...[
+                        const SizedBox(height: 24),
+                        const Text(
+                          'Liens sauvegardés',
+                          style: TextStyle(
+                              color: AppColors.text,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 12),
+                        ..._savedLinks.map((link) => _SavedLinkTile(
+                              link: link,
+                              palette: palette,
+                              onDelete: () => _deleteLink(link['id'] as String),
+                              onShare: () => Share.share(
+                                'Paiement MBONGO\n${link['title'] ?? ''}\n\n${link['publicUrl'] ?? link['paymentUrl'] ?? ''}',
+                                subject: 'Lien de paiement MBONGO',
+                              ),
+                            )),
+                      ],
+                    ],
+                  )),
             ),
           ],
         ),
@@ -311,7 +388,7 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
           ),
           const SizedBox(height: 6),
           const Text(
-            'Generez un lien personnalise et partagez-le avec n\'importe qui pour recevoir un paiement instantane sur votre portefeuille MBONGO.',
+            'Generez un lien et partagez-le avec un utilisateur MBONGO pour recevoir un paiement depuis son wallet.',
             style: TextStyle(
               color: Color(0xFFE8EEF8),
               fontSize: 13.5,
@@ -359,6 +436,7 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
           const SizedBox(height: 16),
           TextField(
             controller: amountController,
+            enabled: !_saving,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             style: const TextStyle(
               color: AppColors.text,
@@ -377,7 +455,9 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
                 child: Text(
                   Money.symbol(currency),
                   style: TextStyle(
-                    color: currency == 'CDF' ? palette.accent : palette.accentStrong,
+                    color: currency == 'CDF'
+                        ? palette.accent
+                        : palette.accentStrong,
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
                   ),
@@ -398,6 +478,7 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
           const SizedBox(height: 14),
           TextField(
             controller: reasonController,
+            enabled: !_saving,
             maxLines: 2,
             style: const TextStyle(
               color: AppColors.text,
@@ -410,7 +491,8 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
               hintText: 'Ex: Paiement de service, Remboursement...',
               labelStyle: const TextStyle(color: AppColors.muted),
               hintStyle: const TextStyle(color: AppColors.muted),
-              prefixIcon: const Icon(Icons.edit_note_rounded, color: AppColors.primary),
+              prefixIcon:
+                  const Icon(Icons.edit_note_rounded, color: AppColors.primary),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(18),
                 borderSide: BorderSide(
@@ -457,7 +539,8 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
                   color: AppColors.green.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(10),
                 ),
-                child: const Icon(Icons.check_circle_rounded, color: AppColors.green, size: 20),
+                child: const Icon(Icons.check_circle_rounded,
+                    color: AppColors.green, size: 20),
               ),
               const SizedBox(width: 10),
               const Text(
@@ -471,7 +554,10 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
             ],
           ),
           const SizedBox(height: 16),
-          _detailRow('Montant demande', '${Money.symbol(currency)} ${amount.toStringAsFixed(2)}', palette),
+          _detailRow(
+              'Montant demande',
+              '${Money.symbol(currency)} ${amount.toStringAsFixed(2)}',
+              palette),
           const SizedBox(height: 10),
           _detailRow('Motif', reasonController.text.trim(), palette),
           const SizedBox(height: 14),
@@ -509,14 +595,18 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: palette.accent.withValues(alpha: 0.3)),
+                border:
+                    Border.all(color: palette.accent.withValues(alpha: 0.3)),
               ),
               child: QrImageView(
                 data: _generatedLink!,
                 version: QrVersions.auto,
                 size: 180,
-                eyeStyle: const QrEyeStyle(eyeShape: QrEyeShape.square, color: Color(0xFF111111)),
-                dataModuleStyle: const QrDataModuleStyle(dataModuleShape: QrDataModuleShape.square, color: Color(0xFF111111)),
+                eyeStyle: const QrEyeStyle(
+                    eyeShape: QrEyeShape.square, color: Color(0xFF111111)),
+                dataModuleStyle: const QrDataModuleStyle(
+                    dataModuleShape: QrDataModuleShape.square,
+                    color: Color(0xFF111111)),
               ),
             ),
           ),
@@ -527,7 +617,8 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
               onPressed: _shareLink,
               icon: const Icon(Icons.share_rounded),
               label: const Text('Partager le lien'),
-              style: ElevatedButton.styleFrom(backgroundColor: palette.accentStrong),
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: palette.accentStrong),
             ),
           ),
         ],
@@ -575,7 +666,7 @@ class _PaymentLinksScreenState extends ConsumerState<PaymentLinksScreen> {
           const SizedBox(width: 10),
           const Expanded(
             child: Text(
-              'Le lien genere contient votre numero MBONGO. Le payeur peut l\'utiliser pour vous envoyer le montant indique directement depuis l\'application.',
+              'Le lien ouvre un paiement dans MBONGO. Le payeur confirme les frais ; vous recevez le montant demandé. Chaque lien est payable une seule fois.',
               style: TextStyle(
                 color: AppColors.text,
                 fontSize: 13,
@@ -609,6 +700,9 @@ class _SavedLinkTile extends StatelessWidget {
     final currency = link['currency'] as String? ?? 'CDF';
     final title = link['title'] as String? ?? '';
     final status = link['status'] as String? ?? 'ACTIVE';
+    final statusLabel = status == 'PAID' && link['settled'] != true
+        ? 'Historique non vérifié'
+        : status;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
@@ -626,30 +720,36 @@ class _SavedLinkTile extends StatelessWidget {
               color: palette.accentStrong.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(Icons.link_rounded, color: palette.accentStrong, size: 20),
+            child:
+                Icon(Icons.link_rounded, color: palette.accentStrong, size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: const TextStyle(color: AppColors.text, fontWeight: FontWeight.w800)),
+                Text(title,
+                    style: const TextStyle(
+                        color: AppColors.text, fontWeight: FontWeight.w800)),
                 Text(
-                  '${Money.format(amount, currency)} · $status',
-                  style: const TextStyle(color: AppColors.textSoft, fontSize: 12),
+                  '${Money.format(amount, currency)} · $statusLabel${link['receipt'] is Map ? " · ${link['receipt']['reference']}" : ""}',
+                  style:
+                      const TextStyle(color: AppColors.textSoft, fontSize: 12),
                 ),
               ],
             ),
           ),
           IconButton(
             onPressed: onShare,
-            icon: const Icon(Icons.share_rounded, color: AppColors.textSoft, size: 20),
+            icon: const Icon(Icons.share_rounded,
+                color: AppColors.textSoft, size: 20),
             tooltip: 'Partager',
           ),
           IconButton(
-            onPressed: onDelete,
-            icon: const Icon(Icons.delete_outline_rounded, color: Colors.redAccent, size: 20),
-            tooltip: 'Supprimer',
+            onPressed: status == 'ACTIVE' ? onDelete : null,
+            icon: const Icon(Icons.delete_outline_rounded,
+                color: Colors.redAccent, size: 20),
+            tooltip: 'Fermer le lien',
           ),
         ],
       ),

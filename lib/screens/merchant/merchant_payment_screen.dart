@@ -1,3 +1,4 @@
+import '../../services/merchant_payment_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -20,7 +21,7 @@ final _merchantsProvider =
   return [];
 });
 
-const _kMethods = ['Appareil', 'Carte', 'NFC', 'Liquide'];
+const _kMethods = ['WALLET'];
 
 class MerchantPaymentScreen extends ConsumerStatefulWidget {
   const MerchantPaymentScreen({super.key});
@@ -30,8 +31,7 @@ class MerchantPaymentScreen extends ConsumerStatefulWidget {
       _MerchantPaymentScreenState();
 }
 
-class _MerchantPaymentScreenState
-    extends ConsumerState<MerchantPaymentScreen> {
+class _MerchantPaymentScreenState extends ConsumerState<MerchantPaymentScreen> {
   final _searchCtrl = TextEditingController();
   String _query = '';
 
@@ -41,7 +41,7 @@ class _MerchantPaymentScreenState
     super.dispose();
   }
 
-  String _fmt(num v) => v.toStringAsFixed(0).replaceAllMapped(
+  String _fmt(num v) => v.toStringAsFixed(2).replaceAllMapped(
         RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
         (m) => '${m[1]} ',
       );
@@ -104,8 +104,7 @@ class _MerchantPaymentScreenState
             ),
             SafeArea(
               child: merchantsAsync.when(
-                loading: () =>
-                    const Center(child: CircularProgressIndicator()),
+                loading: () => const Center(child: CircularProgressIndicator()),
                 error: (e, _) => Center(
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -141,16 +140,15 @@ class _MerchantPaymentScreenState
                         child: filtered.isEmpty
                             ? _buildEmpty()
                             : RefreshIndicator(
-                                onRefresh: () => ref.refresh(_merchantsProvider.future),
+                                onRefresh: () =>
+                                    ref.refresh(_merchantsProvider.future),
                                 child: ListView.builder(
-                                  padding: const EdgeInsets.fromLTRB(
-                                      16, 0, 16, 24),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(16, 0, 16, 24),
                                   itemCount: filtered.length,
                                   itemBuilder: (_, i) => Padding(
-                                    padding:
-                                        const EdgeInsets.only(bottom: 12),
-                                    child: _merchantTile(
-                                        palette, filtered[i]),
+                                    padding: const EdgeInsets.only(bottom: 12),
+                                    child: _merchantTile(palette, filtered[i]),
                                   ),
                                 ),
                               ),
@@ -230,10 +228,8 @@ class _MerchantPaymentScreenState
       style: const TextStyle(color: AppColors.text, fontSize: 14),
       decoration: InputDecoration(
         hintText: 'Nom, categorie, localisation...',
-        hintStyle:
-            const TextStyle(color: AppColors.textSoft, fontSize: 13),
-        prefixIcon:
-            Icon(Icons.search_rounded, color: palette.accent, size: 20),
+        hintStyle: const TextStyle(color: AppColors.textSoft, fontSize: 13),
+        prefixIcon: Icon(Icons.search_rounded, color: palette.accent, size: 20),
         suffixIcon: _query.isNotEmpty
             ? IconButton(
                 icon: const Icon(Icons.close_rounded,
@@ -267,8 +263,7 @@ class _MerchantPaymentScreenState
     );
   }
 
-  Widget _merchantTile(
-      MbongoThemePalette palette, Map<String, dynamic> m) {
+  Widget _merchantTile(MbongoThemePalette palette, Map<String, dynamic> m) {
     final name = (m['name'] ?? '').toString();
     final category = (m['category'] ?? '').toString();
     final location = (m['location'] ?? '').toString();
@@ -283,13 +278,10 @@ class _MerchantPaymentScreenState
         decoration: BoxDecoration(
           color: palette.panelAlt,
           borderRadius: BorderRadius.circular(18),
-          border: Border.all(
-              color: AppColors.border.withValues(alpha: 0.22)),
+          border: Border.all(color: AppColors.border.withValues(alpha: 0.22)),
           boxShadow: const [
             BoxShadow(
-                color: AppColors.shadow,
-                blurRadius: 8,
-                offset: Offset(0, 3)),
+                color: AppColors.shadow, blurRadius: 8, offset: Offset(0, 3)),
           ],
         ),
         child: Row(
@@ -358,8 +350,7 @@ class _MerchantPaymentScreenState
                 ],
               ),
             ),
-            Icon(Icons.chevron_right_rounded,
-                color: palette.accent, size: 20),
+            Icon(Icons.chevron_right_rounded, color: palette.accent, size: 20),
           ],
         ),
       ),
@@ -401,7 +392,12 @@ class _PaySheet extends ConsumerStatefulWidget {
 
 class _PaySheetState extends ConsumerState<_PaySheet> {
   final _amountCtrl = TextEditingController();
-  String _method = 'Appareil';
+  String _method = 'WALLET';
+  final _paymentSession = MerchantPaymentSession();
+  String? _reference;
+  double? _settledAmount;
+  double? _settledTotal;
+  String? _settledMerchant;
   String _currency = 'CDF';
   bool _loading = false;
   bool _paid = false;
@@ -413,58 +409,63 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
     super.dispose();
   }
 
-  String _fmt(num v) => v.toStringAsFixed(0).replaceAllMapped(
+  String _fmt(num v) => v.toStringAsFixed(2).replaceAllMapped(
         RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
         (m) => '${m[1]} ',
       );
 
   Future<void> _pay() async {
-    final amount = double.tryParse(_amountCtrl.text.trim()) ?? 0;
-    if (amount <= 0) {
+    if (_loading || _paid) return;
+    final amount =
+        double.tryParse(_amountCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+    if (!amount.isFinite || amount <= 0) {
       setState(() => _error = 'Saisissez un montant valide.');
       return;
     }
-
-    final name = (widget.merchant['name'] ?? '').toString();
-    final confirmed = await showTransactionConfirmSheet(
-      context: context,
-      title: 'Paiement marchand',
-      icon: Icons.storefront_rounded,
-      rows: [
-        ConfirmRow(label: 'Marchand', value: name),
-        ConfirmRow(label: 'Méthode', value: _method),
-        ConfirmRow(label: 'Montant', value: '${_amountCtrl.text.trim()} $_currency', bold: true, valueColor: const Color(0xFFD4A843)),
-      ],
-    );
-    if (!mounted || !confirmed) return;
-
     setState(() {
       _loading = true;
       _error = null;
     });
-
     try {
       final client = ref.read(dioClientProvider);
-      await client.post('/transactions/merchant-pay', {
-        'merchant': (widget.merchant['name'] ?? '').toString(),
-        'merchantId': (widget.merchant['id'] ?? '').toString(),
+      final quote = await _paymentSession.prepare(client, {
+        'merchantId': widget.merchant['id'].toString(),
         'amount': amount,
         'currency': _currency,
         'method': _method,
-        'location': (widget.merchant['location'] ?? '').toString(),
       });
+      if (!mounted) return;
+      final confirmed = await showTransactionConfirmSheet(
+        context: context,
+        title: 'Paiement depuis votre wallet',
+        icon: Icons.storefront_rounded,
+        rows: [
+          ConfirmRow(label: 'Marchand', value: quote['merchant'].toString()),
+          ConfirmRow(label: 'Montant', value: '${_fmt(amount)} $_currency'),
+          ConfirmRow(
+              label: 'Frais', value: '${_fmt(quote['fee'] as num)} $_currency'),
+          ConfirmRow(
+              label: 'Total débité',
+              value: '${_fmt(quote['total'] as num)} $_currency',
+              bold: true),
+        ],
+      );
+      if (!mounted || !confirmed) return;
+      final result = await _paymentSession.pay(client);
       ref.refresh(walletProvider.future).ignore();
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _paid = true;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = e.toString();
-      });
+      if (mounted) {
+        setState(() {
+          _paid = true;
+          _reference = result['reference'].toString();
+          _settledAmount = amount;
+          _settledTotal = (quote['total'] as num).toDouble();
+          _settledMerchant = quote['merchant'].toString();
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
     }
   }
 
@@ -482,12 +483,14 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
         borderRadius: BorderRadius.circular(24),
         border: Border.all(color: AppColors.border.withValues(alpha: 0.24)),
       ),
-      child: _paid ? _buildSuccess(palette, name) : _buildForm(palette, name, category),
+      child: _paid
+          ? _buildSuccess(palette, name)
+          : _buildForm(palette, name, category),
     );
   }
 
   Widget _buildSuccess(MbongoThemePalette palette, String name) {
-    final amount = double.tryParse(_amountCtrl.text.trim()) ?? 0;
+    final amount = _settledAmount ?? 0;
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -505,19 +508,20 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
         const Text(
           'Paiement confirme',
           style: TextStyle(
-              color: AppColors.text,
-              fontSize: 20,
-              fontWeight: FontWeight.w900),
+              color: AppColors.text, fontSize: 20, fontWeight: FontWeight.w900),
         ),
         const SizedBox(height: 6),
         Text(
-          '$_currency ${_currency == 'USD' ? amount.toStringAsFixed(2) : _fmt(amount)} débité vers $name',
+          'Paiement de ${_fmt(amount)} $_currency à ${_settledMerchant ?? name}',
           textAlign: TextAlign.center,
           style: const TextStyle(
               color: AppColors.textSoft,
               fontSize: 13.5,
               fontWeight: FontWeight.w700),
         ),
+        if (_settledTotal != null)
+          Text('Total débité : ${_fmt(_settledTotal!)} $_currency'),
+        if (_reference != null) SelectableText('Référence : $_reference'),
         const SizedBox(height: 20),
         SizedBox(
           width: double.infinity,
@@ -530,8 +534,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
     );
   }
 
-  Widget _buildForm(
-      MbongoThemePalette palette, String name, String category) {
+  Widget _buildForm(MbongoThemePalette palette, String name, String category) {
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -573,22 +576,38 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
         // Sélecteur CDF / USD
         Row(
           children: [
-            Text('Devise :', style: TextStyle(color: palette.accent, fontWeight: FontWeight.w700, fontSize: 13)),
+            Text('Devise :',
+                style: TextStyle(
+                    color: palette.accent,
+                    fontWeight: FontWeight.w700,
+                    fontSize: 13)),
             const SizedBox(width: 12),
             ...['CDF', 'USD'].map((c) {
               final sel = _currency == c;
               return GestureDetector(
-                onTap: () => setState(() { _currency = c; _error = null; }),
+                onTap: _loading
+                    ? null
+                    : () => setState(() {
+                          _currency = c;
+                          _error = null;
+                        }),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 180),
                   margin: const EdgeInsets.only(right: 8),
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                   decoration: BoxDecoration(
                     color: sel ? palette.accent : Colors.transparent,
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: sel ? palette.accent : AppColors.border, width: 1.5),
+                    border: Border.all(
+                        color: sel ? palette.accent : AppColors.border,
+                        width: 1.5),
                   ),
-                  child: Text(c, style: TextStyle(color: sel ? Colors.white : AppColors.textSoft, fontWeight: FontWeight.w800, fontSize: 13)),
+                  child: Text(c,
+                      style: TextStyle(
+                          color: sel ? Colors.white : AppColors.textSoft,
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13)),
                 ),
               );
             }),
@@ -597,27 +616,25 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
         const SizedBox(height: 14),
         TextField(
           controller: _amountCtrl,
+          enabled: !_loading,
           keyboardType: TextInputType.number,
           style: const TextStyle(
-              color: AppColors.text,
-              fontSize: 18,
-              fontWeight: FontWeight.w800),
+              color: AppColors.text, fontSize: 18, fontWeight: FontWeight.w800),
           decoration: InputDecoration(
             hintText: 'Montant ($_currency)',
             hintStyle: const TextStyle(color: AppColors.textSoft),
-            prefixIcon:
-                Icon(Icons.payments_rounded, color: palette.accent),
+            prefixIcon: Icon(Icons.payments_rounded, color: palette.accent),
             filled: true,
             fillColor: palette.panel,
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(
-                  color: AppColors.border.withValues(alpha: 0.30)),
+              borderSide:
+                  BorderSide(color: AppColors.border.withValues(alpha: 0.30)),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
-              borderSide: BorderSide(
-                  color: AppColors.border.withValues(alpha: 0.30)),
+              borderSide:
+                  BorderSide(color: AppColors.border.withValues(alpha: 0.30)),
             ),
             focusedBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
@@ -630,9 +647,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
         Text(
           'Methode de paiement',
           style: TextStyle(
-              color: palette.accent,
-              fontSize: 12,
-              fontWeight: FontWeight.w800),
+              color: palette.accent, fontSize: 12, fontWeight: FontWeight.w800),
         ),
         const SizedBox(height: 8),
         SizedBox(
@@ -644,11 +659,13 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
             itemBuilder: (_, i) {
               final selected = _kMethods[i] == _method;
               return GestureDetector(
-                onTap: () => setState(() => _method = _kMethods[i]),
+                onTap: _loading
+                    ? null
+                    : () => setState(() => _method = _kMethods[i]),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 160),
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 10),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
                   decoration: BoxDecoration(
                     color: selected
                         ? palette.accent.withValues(alpha: 0.16)
@@ -662,7 +679,7 @@ class _PaySheetState extends ConsumerState<_PaySheet> {
                     ),
                   ),
                   child: Text(
-                    _kMethods[i],
+                    'Wallet MBONGO',
                     style: TextStyle(
                       color: selected ? palette.accent : AppColors.textSoft,
                       fontWeight: FontWeight.w800,

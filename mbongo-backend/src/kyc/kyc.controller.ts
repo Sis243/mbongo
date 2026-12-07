@@ -46,7 +46,7 @@ export class KycController {
       ],
       {
         limits: {
-          fileSize: 5 * 1024 * 1024,
+          fileSize: 2 * 1024 * 1024,
           files: 3,
         },
       },

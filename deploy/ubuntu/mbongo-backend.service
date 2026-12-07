@@ -1,0 +1,26 @@
+[Unit]
+Description=Mbongo NestJS API
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=mbongo
+Group=mbongo
+WorkingDirectory=/opt/mbongo/current/mbongo-backend
+EnvironmentFile=/etc/mbongo/backend.env
+ExecStart=/usr/bin/node dist/src/main.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/mbongo
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

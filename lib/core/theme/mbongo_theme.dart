@@ -43,15 +43,15 @@ class MbongoThemeController {
       name: 'Cadeco Bleu',
       shortLabel: 'Bleu',
       description: 'Bleu institutionnel, propre et rassurant.',
-      shellTop: Color(0xFF081D44),
-      shellBottom: Color(0xFF03152F),
-      panel: Color(0xFF0A1F43),
-      panelAlt: Color(0xFF102040),
-      accent: Color(0xFF1FB7FF),
-      accentStrong: Color(0xFF1E63D6),
-      glow: Color(0x6627B0FF),
+      shellTop: Color(0xFF101A26),
+      shellBottom: Color(0xFF101A26),
+      panel: Color(0xFF172432),
+      panelAlt: Color(0xFF1D2D3D),
+      accent: Color(0xFF9BC3E5),
+      accentStrong: Color(0xFF28669E),
+      glow: Color(0x0027B0FF),
       bannerGradient: [Color(0xFF1B4EAA), Color(0xFF0D2D65), Color(0xFF18A7F4)],
-      cardGradient: [Color(0xFF143E86), Color(0xFF0B2146)],
+      cardGradient: [Color(0xFF173F64), Color(0xFF173F64)],
     ),
     MbongoThemePalette(
       id: 'fintech',
@@ -91,12 +91,12 @@ class MbongoThemeController {
       name: 'Cadeco Bleu',
       shortLabel: 'Jour',
       description: 'Version claire du bleu institutionnel MBONGO.',
-      shellTop: Color(0xFFF5F9FF),
-      shellBottom: Color(0xFFEAF2FF),
+      shellTop: Color(0xFFF4F6F8),
+      shellBottom: Color(0xFFF4F6F8),
       panel: Color(0xFFFFFFFF),
       panelAlt: Color(0xFFFFFFFF),
-      accent: Color(0xFF1E63D6),
-      accentStrong: Color(0xFF0F4EA8),
+      accent: Color(0xFF174B7E),
+      accentStrong: Color(0xFF174B7E),
       glow: Color(0x331E63D6),
       bannerGradient: [Color(0xFF1B4EAA), Color(0xFF2D7CC1), Color(0xFF1FB7FF)],
       cardGradient: [Color(0xFF1B4EAA), Color(0xFF0F4EA8)],
@@ -137,7 +137,8 @@ class MbongoThemeController {
       paletteById(selectedThemeId.value, darkMode: darkModeEnabled.value);
 
   static MbongoThemePalette paletteById(String id, {bool? darkMode}) {
-    final source = (darkMode ?? darkModeEnabled.value) ? palettes : lightPalettes;
+    final source =
+        (darkMode ?? darkModeEnabled.value) ? palettes : lightPalettes;
     return source.firstWhere(
       (palette) => palette.id == id,
       orElse: () => source.first,

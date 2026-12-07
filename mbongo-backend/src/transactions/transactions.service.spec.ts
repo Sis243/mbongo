@@ -1,3 +1,5 @@
+import { Prisma } from '@prisma/client';
+import { InboxService } from '../inbox/inbox.service';
 ﻿import { Test, TestingModule } from '@nestjs/testing';
 import { PrismaService } from '../prisma/prisma.service';
 import { FcmService } from '../notifications/fcm.service';
@@ -10,6 +12,8 @@ describe('TransactionsService', () => {
     const module: TestingModule = await Test.createTestingModule({
       providers: [
         TransactionsService,
+        { provide: InboxService, useValue: { push: jest.fn().mockResolvedValue({}) } },
+        { provide: 'SMS_ADAPTER', useValue: { send: jest.fn().mockResolvedValue({}) } },
         {
           provide: PrismaService,
           useValue: {},
@@ -41,7 +45,7 @@ describe('TransactionsService KYC guard', () => {
     };
 
     return {
-      service: new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never),
+      service: new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never),
       prisma,
     };
   };
@@ -105,7 +109,7 @@ describe('TransactionsService cash agents', () => {
         ]),
       },
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await expect(service.listActiveCashAgents()).resolves.toEqual([
       expect.objectContaining({
@@ -126,7 +130,7 @@ describe('TransactionsService atomic wallet debit', () => {
     const tx = {
       wallet: {
         updateMany: jest.fn().mockResolvedValue({ count: 0 }),
-        findUnique: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue({ id: 'wallet-1', balance: 0 }),
       },
       transaction: {
         update: jest.fn(),
@@ -147,7 +151,7 @@ describe('TransactionsService atomic wallet debit', () => {
       },
       $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) => callback(tx)),
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await expect(
       service.createWithdrawal({
@@ -166,47 +170,23 @@ describe('TransactionsService atomic wallet debit', () => {
 describe('TransactionsService cash operation rules', () => {
   it('credits the agent commission balance on successful cash deposits', async () => {
     const tx = {
-      wallet: {
-        update: jest.fn().mockResolvedValue({ id: 'wallet-1', balance: 10000 }),
-      },
-      transaction: {
-        update: jest.fn().mockResolvedValue({
-          id: 'tx-1',
-          metadata: '{"agentCommission":300}',
-        }),
-      },
-      cashAgent: {
-        update: jest.fn().mockResolvedValue({ id: 'agent-1' }),
-      },
-      walletLedgerEntry: {
-        create: jest.fn(),
-      },
+      transactionFee: { findUnique: jest.fn().mockResolvedValue(null) },
+      wallet: { findUnique: jest.fn().mockResolvedValue({ id: 'wallet-1', balance: 0 }), update: jest.fn().mockResolvedValue({ balance: 10000 }) },
+      transaction: { create: jest.fn().mockImplementation(async ({data}) => ({ id: 'tx-1', ...data })) },
+      cashAgent: { update: jest.fn() }, walletLedgerEntry: { create: jest.fn() },
     };
     const prisma = {
-      transaction: {
-        findFirst: jest.fn().mockResolvedValue(null),
-        aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }),
-        create: jest.fn().mockResolvedValue({ id: 'tx-1' }),
-      },
-      cashAgent: {
-        findUnique: jest.fn().mockResolvedValue({
-          id: 'agent-1',
-          name: 'Agence Gombe',
-          status: 'ACTIVE',
-          dailyCashInLimit: 5000000,
-          dailyCashOutLimit: 5000000,
-        }),
-      },
-      wallet: {
-        findUnique: jest.fn().mockResolvedValue({ id: 'wallet-1', balance: 5000 }),
-      },
+      user: { findUnique: jest.fn().mockResolvedValue(null) },
+      transaction: { aggregate: jest.fn().mockResolvedValue({ _sum: { amount: 0 } }) },
+      cashAgent: { findFirst: jest.fn().mockResolvedValue({id:'agent-1', name:'Agence Gombe', status:'ACTIVE', dailyCashInLimit:5000000}) },
       $transaction: jest.fn((callback: (transaction: typeof tx) => unknown) => callback(tx)),
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await service.createDeposit({
       userId: 'user-1',
       amount: 10000,
+      expectedFee: 50,
       source: 'Agent cash',
       agentId: 'agent-1',
     });
@@ -215,14 +195,14 @@ describe('TransactionsService cash operation rules', () => {
       where: { id: 'agent-1' },
       data: {
         commissionBalance: {
-          increment: 300,
+          increment: new Prisma.Decimal(25),
         },
       },
     });
     expect(tx.walletLedgerEntry.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          metadata: expect.stringContaining('"agentCommission":300'),
+          metadata: expect.stringContaining('"agentCommission":25'),
         }),
       }),
     );
@@ -240,7 +220,7 @@ describe('TransactionsService cash operation rules', () => {
         findUnique: jest.fn(),
       },
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await expect(
       service.createDeposit({
@@ -261,7 +241,7 @@ describe('TransactionsService cash operation rules', () => {
         findUnique: jest.fn(),
       },
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await expect(
       service.createWithdrawal({
@@ -286,7 +266,9 @@ describe('TransactionsService amount limits', () => {
         create: jest.fn(),
       },
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    Object.assign(prisma, { transactionFee: { findUnique: jest.fn().mockResolvedValue(null) }, $transaction: jest.fn() });
+    (prisma as unknown as { $transaction: jest.Mock }).$transaction.mockImplementation(work => work(prisma));
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await expect(
       service.createDeposit({
@@ -294,7 +276,7 @@ describe('TransactionsService amount limits', () => {
         amount: 5_000_001,
         source: 'MOBILE_MONEY',
       }),
-    ).rejects.toThrow('Montant superieur au plafond autorise (5000000)');
+    ).rejects.toThrow('Montant hors des limites');
     expect(prisma.wallet.findUnique).not.toHaveBeenCalled();
     expect(prisma.transaction.create).not.toHaveBeenCalled();
   });
@@ -308,7 +290,7 @@ describe('TransactionsService amount limits', () => {
         findUnique: jest.fn(),
       },
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await expect(
       service.createTransfer({
@@ -326,7 +308,7 @@ describe('TransactionsService amount limits', () => {
         findFirst: jest.fn(),
       },
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await expect(
       service.createTvPayment({
@@ -346,19 +328,21 @@ describe('TransactionsService idempotency', () => {
     const existing = {
       id: 'tx-existing',
       receiverId: 'user-1',
-      amount: 100,
-      metadata: '{"idempotencyKey":"deposit-1"}',
+      amount: new Prisma.Decimal(100),
+      fee: new Prisma.Decimal(0), currency: 'CDF', type: 'DEPOSIT', agentId: null,
+      metadata: JSON.stringify({idempotencyKey:'deposit-1',source:'MOBILE_MONEY',description:''}),
     };
     const prisma = {
       transaction: {
-        findFirst: jest.fn().mockResolvedValue(existing),
+        findUnique: jest.fn().mockResolvedValue(existing),
         create: jest.fn(),
       },
       wallet: {
         findUnique: jest.fn(),
       },
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    Object.assign(prisma, { $transaction: jest.fn(async work => work(prisma)) });
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await expect(
       service.createDeposit({
@@ -370,7 +354,7 @@ describe('TransactionsService idempotency', () => {
     ).resolves.toEqual(
       expect.objectContaining({
         id: existing.id,
-        metadata: { idempotencyKey: 'deposit-1' },
+        metadata: { idempotencyKey: 'deposit-1', source:'MOBILE_MONEY', description:'' },
       }),
     );
     expect(prisma.wallet.findUnique).not.toHaveBeenCalled();
@@ -393,7 +377,7 @@ describe('TransactionsService idempotency', () => {
         findUnique: jest.fn(),
       },
     };
-    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, null as never, { send: jest.fn() } as never, null as never, null as never);
+    const service = new TransactionsService(prisma as never, { send: jest.fn().mockResolvedValue({ sent: 1, failed: 0 }) } as never, { push: jest.fn().mockResolvedValue({}) } as never, { send: jest.fn() } as never, null as never, null as never);
 
     await expect(
       service.createTransfer({

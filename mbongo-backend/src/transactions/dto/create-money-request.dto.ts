@@ -1,4 +1,4 @@
-import { IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsNumber, IsOptional, IsString, Min } from 'class-validator';
 
 export class CreateMoneyRequestDto {
   @IsOptional()
@@ -13,9 +13,13 @@ export class CreateMoneyRequestDto {
   @IsString()
   targetId?: string;
 
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   amount: number;
+
+  @IsOptional()
+  @IsIn(['CDF', 'USD'])
+  currency?: string;
 
   @IsOptional()
   @IsString()

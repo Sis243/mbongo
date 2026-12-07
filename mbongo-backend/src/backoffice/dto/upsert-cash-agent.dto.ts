@@ -1,13 +1,21 @@
-import { IsIn, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import {
+  IsIn,
+  IsNumber,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+} from 'class-validator';
 
 export class UpsertCashAgentDto {
   @IsOptional()
   @IsString()
   id?: string;
 
+  @IsOptional()
   @IsString()
   @MaxLength(40)
-  code!: string;
+  code?: string;
 
   @IsString()
   @MaxLength(120)
@@ -28,12 +36,12 @@ export class UpsertCashAgentDto {
   status?: 'ACTIVE' | 'SUSPENDED';
 
   @IsOptional()
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   dailyCashInLimit?: number;
 
   @IsOptional()
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0)
   dailyCashOutLimit?: number;
 }

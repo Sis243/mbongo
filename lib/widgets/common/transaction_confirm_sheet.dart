@@ -80,7 +80,10 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
   }
 
   Future<void> _confirmWithBiometric() async {
-    setState(() { _loading = true; _error = null; });
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     final ok = await BiometricService.authenticate();
     if (!mounted) return;
     if (ok) {
@@ -88,7 +91,10 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
       Navigator.of(context).pop(true);
     } else {
       HapticFeedback.vibrate();
-      setState(() { _loading = false; _error = 'Authentification biométrique échouée.'; });
+      setState(() {
+        _loading = false;
+        _error = 'Authentification biométrique échouée.';
+      });
     }
   }
 
@@ -98,7 +104,10 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
       setState(() => _error = 'Veuillez entrer votre code PIN.');
       return;
     }
-    setState(() { _loading = true; _error = null; });
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
 
     try {
       // Try local bio credentials first (fast, offline)
@@ -116,10 +125,20 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
       if (mounted) Navigator.of(context).pop(true);
     } on ApiException catch (e) {
       HapticFeedback.vibrate();
-      if (mounted) setState(() { _loading = false; _error = e.message; });
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = e.message;
+        });
+      }
     } catch (_) {
       HapticFeedback.vibrate();
-      if (mounted) setState(() { _loading = false; _error = 'Code PIN incorrect.'; });
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Code PIN incorrect.';
+        });
+      }
     }
   }
 
@@ -136,14 +155,17 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
         border: Border.all(color: AppColors.border.withValues(alpha: 0.3)),
       ),
       child: SafeArea(
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(20, 16, 20, bottom > 0 ? bottom + 16 : 24),
+        child: SingleChildScrollView(
+            child: Padding(
+          padding:
+              EdgeInsets.fromLTRB(20, 16, 20, bottom > 0 ? bottom + 16 : 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               // Handle
               Container(
-                width: 40, height: 4,
+                width: 40,
+                height: 4,
                 decoration: BoxDecoration(
                   color: AppColors.border,
                   borderRadius: BorderRadius.circular(2),
@@ -155,7 +177,8 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
               Row(
                 children: [
                   Container(
-                    width: 44, height: 44,
+                    width: 44,
+                    height: 44,
                     decoration: BoxDecoration(
                       color: palette.accent.withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(14),
@@ -163,7 +186,8 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
                     child: Icon(widget.icon, color: palette.accent, size: 22),
                   ),
                   const SizedBox(width: 12),
-                  Column(
+                  Expanded(
+                      child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
@@ -176,10 +200,11 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
                       ),
                       const Text(
                         'Vérifiez les détails avant de confirmer',
-                        style: TextStyle(color: AppColors.textSoft, fontSize: 12),
+                        style:
+                            TextStyle(color: AppColors.textSoft, fontSize: 12),
                       ),
                     ],
-                  ),
+                  )),
                 ],
               ),
               const SizedBox(height: 20),
@@ -189,32 +214,40 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
                 decoration: BoxDecoration(
                   color: palette.panelAlt,
                   borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: AppColors.border.withValues(alpha: 0.2)),
+                  border: Border.all(
+                      color: AppColors.border.withValues(alpha: 0.2)),
                 ),
                 child: Column(
                   children: [
                     for (int i = 0; i < widget.rows.length; i++) ...[
                       if (i > 0)
-                        Divider(height: 1, color: AppColors.border.withValues(alpha: 0.15)),
+                        Divider(
+                            height: 1,
+                            color: AppColors.border.withValues(alpha: 0.15)),
                       Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 16, vertical: 11),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(
-                              widget.rows[i].label,
-                              style: const TextStyle(
-                                color: AppColors.textSoft,
-                                fontSize: 13,
-                                fontWeight: FontWeight.w600,
+                            Flexible(
+                              child: Text(
+                                widget.rows[i].label,
+                                style: const TextStyle(
+                                  color: AppColors.textSoft,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                             ),
+                            const SizedBox(width: 12),
                             Flexible(
                               child: Text(
                                 widget.rows[i].value,
                                 textAlign: TextAlign.end,
                                 style: TextStyle(
-                                  color: widget.rows[i].valueColor ?? AppColors.text,
+                                  color: widget.rows[i].valueColor ??
+                                      AppColors.text,
                                   fontSize: widget.rows[i].bold ? 15 : 13,
                                   fontWeight: widget.rows[i].bold
                                       ? FontWeight.w900
@@ -250,7 +283,9 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
                     Expanded(child: Divider()),
                     Padding(
                       padding: EdgeInsets.symmetric(horizontal: 10),
-                      child: Text('ou', style: TextStyle(color: AppColors.muted, fontSize: 12)),
+                      child: Text('ou',
+                          style:
+                              TextStyle(color: AppColors.muted, fontSize: 12)),
                     ),
                     Expanded(child: Divider()),
                   ],
@@ -270,7 +305,9 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
                   prefixIcon: const Icon(Icons.lock_rounded),
                   errorText: _error,
                   suffixIcon: IconButton(
-                    icon: Icon(_obscure ? Icons.visibility_off_rounded : Icons.visibility_rounded),
+                    icon: Icon(_obscure
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_rounded),
                     onPressed: () => setState(() => _obscure = !_obscure),
                   ),
                 ),
@@ -282,7 +319,9 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
                 children: [
                   Expanded(
                     child: OutlinedButton(
-                      onPressed: _loading ? null : () => Navigator.of(context).pop(false),
+                      onPressed: _loading
+                          ? null
+                          : () => Navigator.of(context).pop(false),
                       child: const Text('Annuler'),
                     ),
                   ),
@@ -293,8 +332,10 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
                       onPressed: _loading ? null : _confirm,
                       child: _loading
                           ? const SizedBox(
-                              width: 20, height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white),
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2.4, color: Colors.white),
                             )
                           : const Text('Confirmer'),
                     ),
@@ -303,7 +344,7 @@ class _ConfirmSheetState extends State<_ConfirmSheet> {
               ),
             ],
           ),
-        ),
+        )),
       ),
     );
   }

@@ -1,11 +1,12 @@
+import { consumeOtp } from '../otp/consume-otp';
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcrypt';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from '../users/users.service';
-import { jwtAccessSecret, jwtRefreshSecret } from '../config/runtime-config';
+import { jwtAccessSecret, jwtRefreshSecret, managedAccounts } from '../config/runtime-config';
 import { CreateUserDto } from '../users/dto/create-user.dto';
 import { LoginDto } from './dto/login.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
@@ -75,24 +76,28 @@ export class AuthService {
     if (
       !session ||
       session.userId !== payload.sub ||
+      session.id !== payload.sid ||
       session.revokedAt ||
       session.expiresAt <= now
     ) {
       throw new UnauthorizedException('Refresh token invalide');
     }
 
-    const tokenMatches = await bcrypt.compare(refreshToken, session.refreshTokenHash);
+    const tokenMatches = session.refreshTokenHash.startsWith('sha256:')
+      ? await bcrypt.compare(createHash('sha256').update(refreshToken).digest('base64'), session.refreshTokenHash.slice(7))
+      : await bcrypt.compare(refreshToken, session.refreshTokenHash);
     if (!tokenMatches) {
       await this.revokeSession(session.refreshTokenId);
       throw new UnauthorizedException('Refresh token invalide');
     }
 
     const user = await this.usersService.getOne(payload.sub);
-    if (!user) {
-      throw new UnauthorizedException('Utilisateur introuvable');
+    if (!user || user.status !== 'ACTIVE') {
+      throw new UnauthorizedException('Utilisateur introuvable ou inactif');
     }
 
-    await this.revokeSession(session.refreshTokenId);
+    const claimed = await this.revokeSession(session.refreshTokenId);
+    if (claimed.count !== 1) throw new UnauthorizedException('Refresh token déjà utilisé');
 
     const tokens = await this.issueTokens(
       {
@@ -119,15 +124,20 @@ export class AuthService {
 
   async changePin(userId: string, currentPin: string, newPin: string) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new UnauthorizedException('Utilisateur introuvable');
+    if (!user || user.status !== 'ACTIVE') throw new UnauthorizedException('Utilisateur introuvable ou inactif');
 
     const valid = await bcrypt.compare(String(currentPin), user.pinHash);
     if (!valid) throw new UnauthorizedException('Code PIN actuel incorrect');
+    if (String(currentPin) === String(newPin)) throw new BadRequestException('Choisissez un PIN différent du PIN initial.');
 
-    if (String(newPin).length < 4) throw new BadRequestException('Le nouveau PIN doit contenir au moins 4 chiffres');
+    if (!/^[0-9]{4,8}$/.test(String(newPin))) throw new BadRequestException('Le nouveau PIN doit contenir au moins 4 chiffres');
 
     const pinHash = await bcrypt.hash(String(newPin), 10);
-    await this.prisma.user.update({ where: { id: userId }, data: { pinHash } });
+    await this.prisma.$transaction(async tx => {
+      const changed = await tx.user.updateMany({ where: { id: userId, status: 'ACTIVE', pinHash: user.pinHash }, data: { pinHash, mustChangePin: false } });
+      if (changed.count !== 1) throw new UnauthorizedException('Les accès ont changé. Reconnectez-vous.');
+      await tx.userSession.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    });
 
     return { success: true };
   }
@@ -136,21 +146,14 @@ export class AuthService {
     { phone, code, fcmToken }: { phone: string; code: string; fcmToken?: string },
     metadata: AuthRequestMetadata = {},
   ) {
-    const otps = await this.prisma.$queryRaw<{ id: string; expiresAt: Date }[]>`
-      SELECT "id", "expiresAt" FROM "OtpCode"
-      WHERE "phone" = ${phone} AND "code" = ${code} AND "purpose" = 'login' AND "used" = false
-      ORDER BY "createdAt" DESC LIMIT 1
-    `;
-    if (!otps.length) throw new UnauthorizedException('Code invalide ou expiré');
-    if (new Date() > new Date(otps[0].expiresAt)) throw new UnauthorizedException('Code expiré');
-
-    await this.prisma.$executeRaw`UPDATE "OtpCode" SET "used" = true WHERE "id" = ${otps[0].id}`;
+    if (managedAccounts()) throw new BadRequestException('Connectez-vous avec le PIN fourni par votre administration.');
+    if (!await consumeOtp(this.prisma, phone, code, 'login')) throw new UnauthorizedException('Code invalide ou expiré');
 
     const user = await this.prisma.user.findUnique({
       where: { phone },
       include: { wallet: true },
     });
-    if (!user) throw new UnauthorizedException('Utilisateur introuvable');
+    if (!user || user.status !== 'ACTIVE') throw new UnauthorizedException('Utilisateur introuvable ou inactif');
 
     if (fcmToken) {
       await this.prisma.user.update({ where: { id: user.id }, data: { fcmToken } });
@@ -164,21 +167,18 @@ export class AuthService {
   }
 
   async resetPin({ phone, code, newPin }: { phone: string; code: string; newPin: string }) {
-    const otps = await this.prisma.$queryRaw<{ id: string; expiresAt: Date }[]>`
-      SELECT "id", "expiresAt" FROM "OtpCode"
-      WHERE "phone" = ${phone} AND "code" = ${code} AND "purpose" = 'reset' AND "used" = false
-      ORDER BY "createdAt" DESC LIMIT 1
-    `;
-    if (!otps.length) throw new UnauthorizedException('Code invalide ou expiré');
-    if (new Date() > new Date(otps[0].expiresAt)) throw new UnauthorizedException('Code expiré');
-
-    await this.prisma.$executeRaw`UPDATE "OtpCode" SET "used" = true WHERE "id" = ${otps[0].id}`;
+    if (managedAccounts()) throw new BadRequestException('Contactez votre administration pour réinitialiser votre accès.');
+    if (!/^[0-9]{4,8}$/.test(String(newPin))) throw new BadRequestException('PIN invalide');
+    if (!await consumeOtp(this.prisma, phone, code, 'reset')) throw new UnauthorizedException('Code invalide ou expiré');
 
     const user = await this.prisma.user.findUnique({ where: { phone } });
-    if (!user) throw new UnauthorizedException('Utilisateur introuvable');
+    if (!user || user.status !== 'ACTIVE') throw new UnauthorizedException('Utilisateur introuvable ou inactif');
 
     const pinHash = await bcrypt.hash(String(newPin), 10);
-    await this.prisma.user.update({ where: { phone }, data: { pinHash } });
+    await this.prisma.$transaction([
+      this.prisma.user.update({ where: { id: user.id }, data: { pinHash } }),
+      this.prisma.userSession.updateMany({ where: { userId: user.id, revokedAt: null }, data: { revokedAt: new Date() } }),
+    ]);
 
     return { success: true };
   }
@@ -187,6 +187,7 @@ export class AuthService {
     user: AuthenticatedUser,
     metadata: AuthRequestMetadata,
   ): Promise<AuthTokens> {
+    if (user.status !== 'ACTIVE') throw new UnauthorizedException('Compte inactif');
     const refreshTokenId = randomUUID();
     const sessionId = randomUUID();
     const payload = {
@@ -227,7 +228,7 @@ export class AuthService {
         id: sessionId,
         userId: user.id,
         refreshTokenId,
-        refreshTokenHash: await bcrypt.hash(refreshToken, 10),
+        refreshTokenHash: 'sha256:' + await bcrypt.hash(createHash('sha256').update(refreshToken).digest('base64'), 10),
         userAgent: metadata.userAgent,
         ipAddress: metadata.ipAddress,
         expiresAt: this.refreshTokenExpiresAt(),
@@ -241,7 +242,7 @@ export class AuthService {
   }
 
   private async revokeSession(refreshTokenId: string) {
-    await this.prisma.userSession.updateMany({
+    return this.prisma.userSession.updateMany({
       where: {
         refreshTokenId,
         revokedAt: null,
@@ -262,9 +263,9 @@ export class AuthService {
     }>(refreshToken, {
       secret:
         jwtRefreshSecret(this.configService),
-    });
+    }).catch(() => { throw new UnauthorizedException('Refresh token invalide'); });
 
-    if (payload.type !== 'refresh' || !payload.jti) {
+    if (payload.type !== 'refresh' || !payload.jti || !payload.sid || !payload.sub) {
       throw new UnauthorizedException('Refresh token invalide');
     }
 

@@ -1,120 +1,84 @@
+import { decimal } from '../common/money';
 import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { balanceField, financialTransaction, positiveAmount } from '../common/financial-transaction';
+import { readExchangeRates } from './exchange-rates';
 
 export type ExchangeDirection = 'CDF_TO_USD' | 'USD_TO_CDF';
-
-const DEFAULT_BUY_RATE = 2350;  // 1 USD coûte 2350 CDF pour l'utilisateur
-const DEFAULT_SELL_RATE = 2250; // 1 USD rapporte 2250 CDF à l'utilisateur
 
 @Injectable()
 export class ExchangeService {
   constructor(private readonly prisma: PrismaService) {}
 
   async getRates() {
-    const rate = await this.prisma.exchangeRate.findUnique({ where: { id: 'USD_CDF' } });
-    return {
-      baseCurrency: 'USD',
-      quoteCurrency: 'CDF',
-      buyRate: rate?.buyRate ?? DEFAULT_BUY_RATE,
-      sellRate: rate?.sellRate ?? DEFAULT_SELL_RATE,
-      description: 'Taux achat = CDF versés pour 1 USD. Taux vente = CDF reçus pour 1 USD.',
-    };
+    const currencies = await this.prisma.currency.findMany({ where: { id: { in: ['CDF', 'USD'] }, isEnabled: true } });
+    const cdf = currencies.find(c => c.id === 'CDF');
+    const usd = currencies.find(c => c.id === 'USD');
+    if (!cdf || !usd || !decimal(cdf.rate).isFinite() || !decimal(usd.rate).isFinite() || decimal(cdf.rate).lessThanOrEqualTo(0) || decimal(usd.rate).lessThanOrEqualTo(0)) {
+      throw new BadRequestException('Taux de change indisponible');
+    }
+    const rates = await readExchangeRates(this.prisma);
+    return { baseCurrency: 'USD', quoteCurrency: 'CDF', ...rates,
+      description: 'FC pour 1 USD : achat et vente du point de vue du client. Le taux de référence est indicatif.' };
   }
 
-  async quote(userId: string, amount: number, direction: ExchangeDirection) {
-    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Montant invalide');
+  async quote(_userId: string, amount: number, direction: ExchangeDirection) {
+    positiveAmount(amount);
+    if (!['CDF_TO_USD', 'USD_TO_CDF'].includes(direction)) throw new BadRequestException('Sens de change invalide');
     const rates = await this.getRates();
-
-    let cdfAmount: number;
-    let usdAmount: number;
-
-    if (direction === 'CDF_TO_USD') {
-      // Achète des USD avec des CDF — au taux d'achat (buyRate)
-      cdfAmount = amount;
-      usdAmount = parseFloat((cdfAmount / rates.buyRate).toFixed(4));
-    } else {
-      // Vend des USD pour obtenir des CDF — au taux de vente (sellRate)
-      usdAmount = amount;
-      cdfAmount = parseFloat((usdAmount * rates.sellRate).toFixed(2));
-    }
-
+    // Never round a received amount upwards: repeated tiny conversions must
+    // not create value through cent rounding.
+    const floorCents = (value: import('@prisma/client').Prisma.Decimal) => value.toDecimalPlaces(2, 3).toNumber();
+    const cdfAmount = direction === 'CDF_TO_USD' ? amount : floorCents(decimal(amount).times(rates.sellRate));
+    const usdAmount = direction === 'CDF_TO_USD' ? floorCents(decimal(amount).div(rates.buyRate)) : amount;
+    if (!Number.isFinite(cdfAmount) || !Number.isFinite(usdAmount)) throw new BadRequestException('Montant trop élevé pour cette conversion');
+    if (cdfAmount <= 0 || usdAmount <= 0) throw new BadRequestException('Montant trop faible pour cette conversion');
     return { direction, cdfAmount, usdAmount, rate: direction === 'CDF_TO_USD' ? rates.buyRate : rates.sellRate };
   }
 
-  async execute(userId: string, amount: number, direction: ExchangeDirection) {
-    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Montant invalide');
-    const rates = await this.getRates();
-
-    const wallet = await this.prisma.wallet.findUnique({ where: { userId } });
-    if (!wallet) throw new BadRequestException('Portefeuille introuvable');
-
-    if (direction === 'CDF_TO_USD') {
-      const cdfCost = amount; // amount = CDF à dépenser
-      const usdGain = parseFloat((cdfCost / rates.buyRate).toFixed(4));
-      if (wallet.balance < cdfCost) throw new BadRequestException('Solde CDF insuffisant');
-
-      const [updated, tx] = await this.prisma.$transaction([
-        this.prisma.wallet.update({
-          where: { userId },
-          data: { balance: { decrement: cdfCost }, usdBalance: { increment: usdGain } },
-        }),
-        this.prisma.transaction.create({
-          data: {
-            type: 'EXCHANGE',
-            status: 'SUCCESS',
-            amount: cdfCost,
-            fee: 0,
-            currency: 'CDF',
-            senderId: userId,
-            receiverId: userId,
-            metadata: JSON.stringify({ direction, cdfAmount: cdfCost, usdAmount: usdGain, rate: rates.buyRate }),
-          },
-        }),
-      ]);
-
-      return {
-        success: true,
-        direction,
-        cdfSpent: cdfCost,
-        usdReceived: usdGain,
-        newCdfBalance: updated.balance,
-        newUsdBalance: updated.usdBalance,
-        transactionId: tx.id,
-      };
-    } else {
-      // USD_TO_CDF
-      const usdSold = amount; // amount = USD à vendre
-      const cdfGain = parseFloat((usdSold * rates.sellRate).toFixed(2));
-      if (wallet.usdBalance < usdSold) throw new BadRequestException('Solde USD insuffisant');
-
-      const [updated, tx] = await this.prisma.$transaction([
-        this.prisma.wallet.update({
-          where: { userId },
-          data: { usdBalance: { decrement: usdSold }, balance: { increment: cdfGain } },
-        }),
-        this.prisma.transaction.create({
-          data: {
-            type: 'EXCHANGE',
-            status: 'SUCCESS',
-            amount: cdfGain,
-            fee: 0,
-            currency: 'CDF',
-            senderId: userId,
-            receiverId: userId,
-            metadata: JSON.stringify({ direction, usdAmount: usdSold, cdfAmount: cdfGain, rate: rates.sellRate }),
-          },
-        }),
-      ]);
-
-      return {
-        success: true,
-        direction,
-        usdSold,
-        cdfReceived: cdfGain,
-        newCdfBalance: updated.balance,
-        newUsdBalance: updated.usdBalance,
-        transactionId: tx.id,
-      };
-    }
+  async execute(userId: string, amount: number, direction: ExchangeDirection, idempotencyKey?: string, expectedRate?: number) {
+    const quote = await this.quote(userId, amount, direction);
+    const kyc = await this.prisma.kycSubmission.findFirst({ where: { userId }, orderBy: { createdAt: 'desc' } });
+    if (kyc?.status !== 'APPROVED') throw new BadRequestException('Verification KYC validee obligatoire pour cette operation');
+    const sourceCurrency = direction === 'CDF_TO_USD' ? 'CDF' : 'USD';
+    const targetCurrency = sourceCurrency === 'CDF' ? 'USD' : 'CDF';
+    const debitField = balanceField(sourceCurrency);
+    const creditField = balanceField(targetCurrency);
+    const credited = direction === 'CDF_TO_USD' ? quote.usdAmount : quote.cdfAmount;
+    const key = idempotencyKey?.trim() ? `exchange:${userId}:${idempotencyKey.trim()}` : undefined;
+    return financialTransaction(this.prisma, async tx => {
+      if (key) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+        const existing = await tx.transaction.findUnique({ where: { idempotencyKey: key } });
+        if (existing) {
+          const previous = JSON.parse(existing.metadata ?? '{}');
+          if (previous.direction !== direction || previous.sourceAmount !== amount) throw new BadRequestException('Clé déjà utilisée pour une autre conversion');
+          return previous.result;
+        }
+      }
+      if (expectedRate !== undefined && (!Number.isFinite(expectedRate) || Math.abs(expectedRate - quote.rate) > 1e-9)) {
+        throw new BadRequestException('Le taux a changé. Vérifiez le nouveau devis avant de confirmer.');
+      }
+      const wallet = await tx.wallet.findUnique({ where: { userId } });
+      if (!wallet) throw new BadRequestException('Portefeuille introuvable');
+      const debit = await tx.wallet.updateMany({ where: { userId, [debitField]: { gte: amount } },
+        data: { [debitField]: { decrement: amount }, [creditField]: { increment: credited } } });
+      if (debit.count !== 1) throw new BadRequestException(`Solde ${sourceCurrency} insuffisant`);
+      const updated = await tx.wallet.findUniqueOrThrow({ where: { userId } });
+      const transaction = await tx.transaction.create({ data: { type: 'EXCHANGE', status: 'SUCCESS', amount, currency: sourceCurrency,
+        senderId: userId, receiverId: userId, idempotencyKey: key, metadata: JSON.stringify(quote) } });
+      const result = { success: true, ...quote, convertedAmount: credited, appliedRate: credited / amount,
+        fromCurrency: sourceCurrency, toCurrency: targetCurrency, newCdfBalance: Number(updated.balance), newUsdBalance: Number(updated.usdBalance),
+        ...(direction === 'CDF_TO_USD' ? { cdfSpent: amount, usdReceived: credited } : { usdSold: amount, cdfReceived: credited }),
+        transactionId: transaction.id };
+      await tx.transaction.update({ where: { id: transaction.id }, data: { metadata: JSON.stringify({ ...quote, sourceAmount: amount, result }) } });
+      await tx.walletLedgerEntry.createMany({ data: [
+        { walletId: wallet.id, transactionId: transaction.id, entryType: 'EXCHANGE', direction: 'DEBIT', amount,
+          balanceBefore: wallet[debitField], balanceAfter: updated[debitField], description: `Change ${sourceCurrency} → ${targetCurrency}`, metadata: JSON.stringify({ currency: sourceCurrency }) },
+        { walletId: wallet.id, transactionId: transaction.id, entryType: 'EXCHANGE', direction: 'CREDIT', amount: credited,
+          balanceBefore: wallet[creditField], balanceAfter: updated[creditField], description: `Change ${sourceCurrency} → ${targetCurrency}`, metadata: JSON.stringify({ currency: targetCurrency }) },
+      ] });
+      return result;
+    });
   }
 }

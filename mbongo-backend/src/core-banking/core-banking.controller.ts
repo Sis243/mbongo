@@ -58,7 +58,6 @@ export class CoreBankingController {
         accountType: lookup.accountType ?? 'Compte Courant',
       },
       update: {
-        balance: lookup.balance ?? 0,
         accountHolder: lookup.accountHolder ?? '',
         bankName: lookup.bankName ?? 'Banque Partenaire',
       },

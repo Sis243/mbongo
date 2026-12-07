@@ -1,5 +1,7 @@
+import { publicTransactionMetadata } from '../common/public-transaction-metadata';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { knownAmount, ledgerDenomination } from '../common/currency-display';
 
 @Injectable()
 export class WalletService {
@@ -39,21 +41,20 @@ export class WalletService {
           createdAt: 'desc',
         },
         take: 20,
+        include: { transaction: true },
       }),
     ]);
 
-    const usdCurrency = await this.prisma.currency.findUnique({ where: { id: 'CDF' } });
-    const cdfRate = usdCurrency?.rate ?? 2350;
-    const usdBalance = Number((wallet.balance / cdfRate).toFixed(2));
 
     return {
       id: wallet.id,
       balance: wallet.balance,
+      usdBalance: knownAmount(wallet.usdBalance),
       currency: 'CDF',
       userId: wallet.userId,
       balances: [
-        { currency: 'CDF', balance: wallet.balance },
-        { currency: 'USD', balance: usdBalance },
+        { currency: 'CDF', balance: knownAmount(wallet.balance) },
+        { currency: 'USD', balance: knownAmount(wallet.usdBalance) },
       ],
       recentTransactions: transactions.map((transaction) => this.serializeTransaction(transaction)),
       recentLedgerEntries: ledgerEntries.map((entry) => this.serializeLedgerEntry(entry)),
@@ -97,6 +98,7 @@ export class WalletService {
   }) {
     return {
       ...entry,
+      ...ledgerDenomination(entry),
       metadata: this.parseJsonObject(entry.metadata),
       createdAt: this.serializeDate(entry.createdAt),
       transaction: entry.transaction ? this.serializeTransaction(entry.transaction) : entry.transaction,
@@ -111,7 +113,7 @@ export class WalletService {
   }) {
     return {
       ...transaction,
-      metadata: this.parseJsonObject(transaction.metadata),
+      metadata: publicTransactionMetadata(this.parseJsonObject(transaction.metadata), transaction.type),
       createdAt: this.serializeDate(transaction.createdAt),
       updatedAt: this.serializeDate(transaction.updatedAt),
     };

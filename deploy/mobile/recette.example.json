@@ -1,0 +1,4 @@
+{
+  "MBONGO_ENVIRONMENT": "recette",
+  "MBONGO_API_BASE_URL": "https://votre-api-de-recette.vercel.app"
+}

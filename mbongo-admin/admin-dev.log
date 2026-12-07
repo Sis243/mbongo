@@ -1,0 +1,24 @@
+
+> mbongo-admin@0.1.0 dev
+> next dev -p 3004
+
+▲ Next.js 16.2.4 (Turbopack)
+- Local:         http://localhost:3004
+- Network:       http://192.168.1.69:3004
+- Environments: .env.local
+✓ Ready in 2.5s
+Creating turbopack project {
+  dir: 'C:\\Users\\Silikin Store\\Documents\\mbongo\\mbongo-admin',
+  testMode: true
+}
+
+ GET /kyc 200 in 4.7s (next.js: 2.8s, application-code: 1822ms)
+ GET / 200 in 1387ms (next.js: 900ms, application-code: 487ms)
+ GET / 200 in 291ms (next.js: 19ms, application-code: 272ms)
+ GET /dashboard 200 in 245ms (next.js: 132ms, application-code: 113ms)
+ GET /wallet 200 in 719ms (next.js: 504ms, application-code: 215ms)
+ GET /users 200 in 323ms (next.js: 177ms, application-code: 146ms)
+ GET /deposits 200 in 389ms (next.js: 230ms, application-code: 159ms)
+ GET /system-settings 200 in 232ms (next.js: 148ms, application-code: 84ms)
+ GET /system-settings 200 in 882ms (next.js: 151ms, application-code: 730ms)
+  Reload env: .env.local

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
-import { APP_FILTER } from '@nestjs/core';
+import { APP_FILTER, APP_INTERCEPTOR } from '@nestjs/core';
+import { MoneyResponseInterceptor } from './common/money-response.interceptor';
 import { ConfigModule } from '@nestjs/config';
 import { AuthModule } from './auth/auth.module';
 import { BackofficeModule } from './backoffice/backoffice.module';
@@ -24,16 +25,19 @@ import { BrevoModule } from './common/brevo.module';
 import { InboxModule } from './inbox/inbox.module';
 import { FaqModule } from './faq/faq.module';
 import { SupportModule } from './support/support.module';
-import { BankModule } from './bank/bank.module';
 import { SavingsGoalsModule } from './savings-goals/savings-goals.module';
 import { TontineModule } from './tontine/tontine.module';
 import { PaymentLinksModule } from './payment-links/payment-links.module';
 import { CinetpayModule } from './cinetpay/cinetpay.module';
 import { AnalyticsModule } from './analytics/analytics.module';
 import { ExchangeModule } from './exchange/exchange.module';
+import { BusinessApplicationsModule } from './business-applications/business-applications.module';
+import { TollModule } from './toll/toll.module';
 
 @Module({
   imports: [
+    TollModule,
+    BusinessApplicationsModule,
     ConfigModule.forRoot({
       isGlobal: true,
       envFilePath: '.env',
@@ -57,7 +61,6 @@ import { ExchangeModule } from './exchange/exchange.module';
     InboxModule,
     FaqModule,
     SupportModule,
-    BankModule,
     SavingsGoalsModule,
     TontineModule,
     PaymentLinksModule,
@@ -67,6 +70,7 @@ import { ExchangeModule } from './exchange/exchange.module';
   ],
   controllers: [AppController, MerchantController],
   providers: [
+    { provide: APP_INTERCEPTOR, useClass: MoneyResponseInterceptor },
     AppService,
     {
       provide: APP_FILTER,

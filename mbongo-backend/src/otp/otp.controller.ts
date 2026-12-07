@@ -13,8 +13,8 @@ export class OtpController {
   }
 
   @Post('verify')
-  verify(@Body() body: { phone: string; code: string; purpose?: 'register' | 'login' | 'reset' }) {
-    return this.otpService.verifyOtp(body.phone, body.code, body.purpose ?? 'register');
+  verify(@Body() body: { phone: string; code: string; purpose?: 'register' | 'login' | 'reset'; email?: string }) {
+    return this.otpService.verifyOtp(body.phone, body.code, body.purpose ?? 'register', body.email);
   }
 }
 

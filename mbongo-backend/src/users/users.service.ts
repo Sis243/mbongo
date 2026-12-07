@@ -2,16 +2,19 @@ import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/
 import * as bcrypt from 'bcrypt';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateUserDto } from './dto/create-user.dto';
+import { consumeOtp } from '../otp/consume-otp';
+import { managedAccounts } from '../config/runtime-config';
 
 @Injectable()
 export class UsersService {
   constructor(private prisma: PrismaService) {}
 
   async createUser(data: CreateUserDto) {
+    if (managedAccounts()) throw new BadRequestException('Votre compte doit être créé par l’administration Mbongo.');
     const name = data.name.trim();
     const phone = data.phone.trim();
     const pin = data.pin.trim();
-    const email = data.email?.trim() || null;
+    const email = data.email?.trim().toLowerCase() || null;
     const fcmToken = data.fcmToken?.trim() || null;
     const referralCode = data.referralCode?.trim() || null;
 
@@ -21,6 +24,9 @@ export class UsersService {
 
     if (existingUser) {
       throw new BadRequestException('Ce numero existe deja');
+    }
+    if (!await consumeOtp(this.prisma, phone, data.otpCode ?? '', 'register')) {
+      throw new UnauthorizedException('Vérification SMS du numéro obligatoire : code invalide ou expiré');
     }
 
     const pinHash = await bcrypt.hash(pin, 10);
@@ -136,11 +142,10 @@ export class UsersService {
   }
 
   async getByPhone(phone: string) {
-    const user = await this.prisma.user.findUnique({
-      where: { phone: phone.trim() },
-      include: { wallet: true },
+    return this.prisma.user.findUnique({
+      where: { phone: phone.trim(), status: 'ACTIVE' },
+      select: { id: true, name: true, phone: true },
     });
-    return user ? this.toPublicUser(user) : null;
   }
 
   async getOne(id: string) {
@@ -172,8 +177,8 @@ export class UsersService {
     }
   }
 
-  toPublicUser<T extends { pinHash?: string }>(user: T) {
-    const { pinHash: _pinHash, ...safeUser } = user;
-    return safeUser;
+  toPublicUser<T extends { pinHash?: string; merchantApiKey?: string | null; mustChangePin?: boolean }>(user: T) {
+    const { pinHash: _pinHash, merchantApiKey: _merchantApiKey, ...safeUser } = user;
+    return 'mustChangePin' in safeUser ? { ...safeUser, mustChangePin: managedAccounts() && safeUser.mustChangePin === true } : safeUser;
   }
 }

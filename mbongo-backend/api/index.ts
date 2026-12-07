@@ -3,7 +3,10 @@ import { ValidationPipe } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { AppModule } from '../src/app.module';
 import { securityHeaders, requestLogger, authRateLimit } from '../src/security/security.middleware';
+import { corsOptions } from '../src/security/cors-options';
 import type { IncomingMessage, ServerResponse } from 'http';
+import { sendReleaseMaintenance } from '../src/security/release-maintenance';
+import { json } from 'express';
 
 let cachedApp: any;
 let cachedDoc: any;
@@ -14,10 +17,11 @@ async function getApp() {
   app.use(securityHeaders);
   app.use(requestLogger);
   app.use(authRateLimit);
+  app.use('/backoffice/settings', json({ limit: '1mb' }));
   app.useGlobalPipes(
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
   );
-  app.enableCors({ origin: true, credentials: true });
+  app.enableCors(corsOptions());
 
   // Swagger
   const swaggerConfig = new DocumentBuilder()
@@ -44,7 +48,7 @@ async function getApp() {
   cachedDoc = SwaggerModule.createDocument(app, swaggerConfig);
 
   SwaggerModule.setup('swagger', app, cachedDoc, {
-    swaggerOptions: { persistAuthorization: true },
+    swaggerOptions: { persistAuthorization: false },
     customSiteTitle: 'MBONGO API Docs',
     customCssUrl: 'https://cdnjs.cloudflare.com/ajax/libs/swagger-ui/5.11.0/swagger-ui.min.css',
     customJs: [
@@ -59,11 +63,13 @@ async function getApp() {
 }
 
 export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  if (sendReleaseMaintenance(res)) return;
   try {
     const app = await getApp();
     app(req, res);
   } catch (e: any) {
     res.writeHead(500, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ startup_error: String(e?.message ?? e), stack: e?.stack }));
+    console.error('MBONGO startup failed', { errorType: e?.name ?? 'Error' });
+    res.end(JSON.stringify({ message: 'Service temporairement indisponible' }));
   }
 }

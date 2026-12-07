@@ -35,6 +35,7 @@ class AppUser {
   final String? email;
   final String? kycStatus;
   final WalletInfo wallet;
+  final bool mustChangePin;
 
   const AppUser({
     required this.id,
@@ -43,6 +44,7 @@ class AppUser {
     this.email,
     this.kycStatus,
     required this.wallet,
+    this.mustChangePin = false,
   });
 
   factory AppUser.fromMap(Map<String, dynamic> map) {
@@ -56,6 +58,7 @@ class AppUser {
       email: map['email']?.toString(),
       kycStatus: map['kycStatus']?.toString(),
       wallet: WalletInfo.fromMap(walletMap),
+      mustChangePin: map['mustChangePin'] == true,
     );
   }
 
@@ -66,5 +69,6 @@ class AppUser {
         if (email != null) 'email': email,
         'kycStatus': kycStatus,
         'wallet': wallet.toMap(),
+        'mustChangePin': mustChangePin,
       };
 }

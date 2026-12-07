@@ -1,23 +1,45 @@
-import { IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import {
+  IsIn,
+  IsNumber,
+  IsOptional,
+  IsString,
+  MaxLength,
+  Min,
+  MinLength,
+} from 'class-validator';
 
-export class CreateMerchantPaymentDto {
+export class MerchantPaymentQuoteDto {
   @IsOptional()
   @IsString()
   userId?: string;
 
+  @IsOptional()
   @IsString()
-  merchant: string;
+  merchant?: string;
 
   @IsOptional()
   @IsString()
   merchantId?: string;
 
-  @IsNumber()
+  @IsOptional()
+  @IsString()
+  merchantPhone?: string;
+
+  @IsOptional()
+  @IsIn(['CDF', 'USD'])
+  currency?: string;
+
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   amount: number;
 
   @IsString()
+  @IsIn(['WALLET', 'QR'])
   method: string;
+
+  @IsOptional()
+  @IsString()
+  terminalId?: string;
 
   @IsOptional()
   @IsString()
@@ -26,9 +48,15 @@ export class CreateMerchantPaymentDto {
   @IsOptional()
   @IsString()
   location?: string;
+}
 
-  @IsOptional()
+export class CreateMerchantPaymentDto extends MerchantPaymentQuoteDto {
   @IsString()
+  @MinLength(1)
   @MaxLength(80)
-  idempotencyKey?: string;
+  idempotencyKey: string;
+
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
+  expectedFee: number;
 }

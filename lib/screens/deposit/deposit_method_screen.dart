@@ -4,7 +4,7 @@ import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
 import '../appro/appro_mbongo_screen.dart';
-import 'cinetpay_deposit_screen.dart';
+import '../agents/agents_screen.dart';
 
 class DepositMethodScreen extends StatelessWidget {
   const DepositMethodScreen({super.key});
@@ -59,12 +59,13 @@ class DepositMethodScreen extends StatelessWidget {
               icon: Icons.support_agent_rounded,
               color: AppColors.orange,
               title: 'Agent Mbongo',
-              subtitle: 'Déposez de l\'argent via un agent agréé près de chez vous.',
+              subtitle:
+                  'Déposez de l\'argent via un agent agréé près de chez vous.',
               badge: 'Disponible',
               badgeColor: AppColors.green,
               onTap: () => Navigator.push(
                 context,
-                MaterialPageRoute(builder: (_) => const ApproMbongoScreen()),
+                MaterialPageRoute(builder: (_) => const AgentsScreen()),
               ),
             ),
             const SizedBox(height: 12),
@@ -74,13 +75,15 @@ class DepositMethodScreen extends StatelessWidget {
               icon: Icons.phone_android_rounded,
               color: AppColors.cyan,
               title: 'Mobile Money',
-              subtitle: 'Rechargez directement depuis votre compte mobile money.',
+              subtitle:
+                  'Rechargez directement depuis votre compte mobile money.',
               badge: 'Disponible',
               badgeColor: AppColors.green,
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => const ApproMbongoScreen(initialSource: 'Mobile Money'),
+                  builder: (_) =>
+                      const ApproMbongoScreen(initialSource: 'Mobile Money'),
                 ),
               ),
             ),
@@ -97,23 +100,9 @@ class DepositMethodScreen extends StatelessWidget {
               onTap: () => Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => const ApproMbongoScreen(initialSource: 'Compte bancaire'),
+                  builder: (_) =>
+                      const ApproMbongoScreen(initialSource: 'Compte bancaire'),
                 ),
-              ),
-            ),
-            const SizedBox(height: 12),
-
-            // CinetPay — carte, Orange Money, MTN, Wave…
-            _MethodTile(
-              icon: Icons.credit_card_rounded,
-              color: AppColors.gold,
-              title: 'CinetPay',
-              subtitle: 'Orange Money, MTN Money, Wave, Visa/Mastercard et plus.',
-              badge: 'Disponible',
-              badgeColor: AppColors.green,
-              onTap: () => Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const CinetpayDepositScreen()),
               ),
             ),
           ],
@@ -193,11 +182,13 @@ class _MethodTile extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(
                             color: badgeColor.withValues(alpha: 0.12),
                             borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: badgeColor.withValues(alpha: 0.3)),
+                            border: Border.all(
+                                color: badgeColor.withValues(alpha: 0.3)),
                           ),
                           child: Text(
                             badge,

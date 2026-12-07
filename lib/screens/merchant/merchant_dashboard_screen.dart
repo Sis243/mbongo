@@ -3,23 +3,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../core/api/dio_client.dart';
+import '../../features/auth/presentation/auth_notifier.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../core/utils/money.dart';
 import '../../widgets/common/mbongo_money_particles.dart';
 import '../payment_links/payment_links_screen.dart';
 import '../withdraw/withdraw_screen.dart';
+import '../../widgets/business/business_wallet_card.dart';
 
-final merchantProfileProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+final merchantProfileProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  final userId =
+      ref.watch(authProvider.select((state) => state.valueOrNull?.id));
+  if (userId == null) return {};
   final client = ref.read(dioClientProvider);
-  try {
-    final resp = await client.get('/merchant/me');
-    return Map<String, dynamic>.from(resp);
-  } catch (_) {
-    return {};
-  }
+  final resp = await client.get('/merchant/me');
+  return Map<String, dynamic>.from(resp);
 });
-
 
 class MerchantDashboardScreen extends ConsumerWidget {
   const MerchantDashboardScreen({super.key});
@@ -32,13 +33,21 @@ class MerchantDashboardScreen extends ConsumerWidget {
     return Scaffold(
       backgroundColor: Colors.transparent,
       body: RefreshIndicator(
-        onRefresh: () => ref.refresh(merchantProfileProvider.future),
+        onRefresh: () async {
+          ref.invalidate(businessWalletProvider);
+          ref.invalidate(merchantProfileProvider);
+          await ref.read(merchantProfileProvider.future);
+        },
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
               child: Stack(
                 children: [
-                  MbongoMoneyParticles(color: palette.accent, count: 10, opacity: 0.07, height: 200),
+                  MbongoMoneyParticles(
+                      color: palette.accent,
+                      count: 10,
+                      opacity: 0.07,
+                      height: 200),
                   Container(
                     padding: const EdgeInsets.fromLTRB(20, 52, 20, 28),
                     decoration: BoxDecoration(
@@ -57,18 +66,29 @@ class MerchantDashboardScreen extends ConsumerWidget {
                       children: [
                         const Row(
                           children: [
-                            Icon(Icons.store_rounded, color: AppColors.cyan, size: 20),
+                            Icon(Icons.store_rounded,
+                                color: AppColors.cyan, size: 20),
                             SizedBox(width: 8),
-                            Text('Interface Marchand',
-                                style: TextStyle(color: AppColors.textSoft, fontSize: 13, fontWeight: FontWeight.w700)),
+                            Text('Espace marchand',
+                                style: TextStyle(
+                                    color: AppColors.textSoft,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700)),
                           ],
                         ),
                         const SizedBox(height: 8),
                         merchantAsync.when(
-                          data: (m) => Text(m['name']?.toString() ?? 'Tableau de bord',
-                              style: const TextStyle(color: AppColors.text, fontSize: 26, fontWeight: FontWeight.w900)),
+                          data: (m) => Text(
+                              m['name']?.toString() ?? 'Tableau de bord',
+                              style: const TextStyle(
+                                  color: AppColors.text,
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w900)),
                           loading: () => const Text('Tableau de bord',
-                              style: TextStyle(color: AppColors.text, fontSize: 26, fontWeight: FontWeight.w900)),
+                              style: TextStyle(
+                                  color: AppColors.text,
+                                  fontSize: 26,
+                                  fontWeight: FontWeight.w900)),
                           error: (_, __) => const SizedBox(),
                         ),
                         const SizedBox(height: 16),
@@ -113,7 +133,10 @@ class MerchantDashboardScreen extends ConsumerWidget {
                           icon: Icons.link_rounded,
                           label: 'Lien paiement',
                           color: AppColors.cyan,
-                          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PaymentLinksScreen())),
+                          onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const PaymentLinksScreen())),
                         ),
                       ),
                       const SizedBox(width: 10),
@@ -122,12 +145,17 @@ class MerchantDashboardScreen extends ConsumerWidget {
                           icon: Icons.arrow_upward_rounded,
                           label: 'Retirer',
                           color: AppColors.orange,
-                          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const WithdrawScreen())),
+                          onTap: () => Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                  builder: (_) => const WithdrawScreen())),
                         ),
                       ),
                     ],
                   ),
                   const SizedBox(height: 20),
+                  const BusinessWalletCard(agent: false),
+                  const SizedBox(height: 24),
                   merchantAsync.when(
                     data: (m) => m.isEmpty
                         ? const SizedBox()
@@ -152,13 +180,22 @@ class MerchantDashboardScreen extends ConsumerWidget {
                           [];
                       return txs.isEmpty
                           ? _EmptyTx(palette: palette)
-                          : Column(children: txs.take(5).map((t) => _TxRow(tx: t)).toList());
+                          : Column(
+                              children: txs
+                                  .take(5)
+                                  .map((t) => _TxRow(tx: t))
+                                  .toList());
                     },
                     loading: () => const Center(
                         child: Padding(
                             padding: EdgeInsets.all(20),
                             child: CircularProgressIndicator(strokeWidth: 2))),
-                    error: (_, __) => _EmptyTx(palette: palette),
+                    error: (_, __) => TextButton.icon(
+                        onPressed: () =>
+                            ref.invalidate(merchantProfileProvider),
+                        icon: const Icon(Icons.refresh_rounded),
+                        label:
+                            const Text('Paiements indisponibles · Réessayer')),
                   ),
                 ]),
               ),
@@ -200,7 +237,8 @@ class _StatChip extends StatelessWidget {
   final String label;
   final String value;
   final Color color;
-  const _StatChip({required this.label, required this.value, required this.color});
+  const _StatChip(
+      {required this.label, required this.value, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -215,9 +253,15 @@ class _StatChip extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w700)),
+            Text(label,
+                style: TextStyle(
+                    color: color, fontSize: 10, fontWeight: FontWeight.w700)),
             const SizedBox(height: 4),
-            Text(value, style: const TextStyle(color: AppColors.text, fontSize: 13, fontWeight: FontWeight.w900)),
+            Text(value,
+                style: const TextStyle(
+                    color: AppColors.text,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w900)),
           ],
         ),
       ),
@@ -231,16 +275,18 @@ class _LoadingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Row(
-      children: List.generate(2, (_) => Expanded(
-        child: Container(
-          margin: const EdgeInsets.only(right: 10),
-          height: 56,
-          decoration: BoxDecoration(
-            color: Colors.white.withValues(alpha: 0.08),
-            borderRadius: BorderRadius.circular(12),
-          ),
-        ),
-      )),
+      children: List.generate(
+          2,
+          (_) => Expanded(
+                child: Container(
+                  margin: const EdgeInsets.only(right: 10),
+                  height: 56,
+                  decoration: BoxDecoration(
+                    color: Colors.white.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+              )),
     );
   }
 }
@@ -250,7 +296,11 @@ class _QuickAction extends StatelessWidget {
   final String label;
   final Color color;
   final VoidCallback onTap;
-  const _QuickAction({required this.icon, required this.label, required this.color, required this.onTap});
+  const _QuickAction(
+      {required this.icon,
+      required this.label,
+      required this.color,
+      required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -277,7 +327,11 @@ class _QuickAction extends StatelessWidget {
               child: Icon(icon, color: color, size: 22),
             ),
             const SizedBox(height: 8),
-            Text(label, style: const TextStyle(color: AppColors.text, fontSize: 11.5, fontWeight: FontWeight.w800)),
+            Text(label,
+                style: const TextStyle(
+                    color: AppColors.text,
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800)),
           ],
         ),
       ),
@@ -309,7 +363,8 @@ class _AccountCard extends StatelessWidget {
               color: AppColors.cyan.withValues(alpha: 0.12),
               borderRadius: BorderRadius.circular(10),
             ),
-            child: const Icon(Icons.storefront_rounded, color: AppColors.cyan, size: 22),
+            child: const Icon(Icons.storefront_rounded,
+                color: AppColors.cyan, size: 22),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -317,9 +372,13 @@ class _AccountCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(account['name']?.toString() ?? '—',
-                    style: const TextStyle(color: AppColors.text, fontSize: 14, fontWeight: FontWeight.w800)),
+                    style: const TextStyle(
+                        color: AppColors.text,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w800)),
                 Text(account['category']?.toString() ?? '',
-                    style: const TextStyle(color: AppColors.textSoft, fontSize: 12)),
+                    style: const TextStyle(
+                        color: AppColors.textSoft, fontSize: 12)),
               ],
             ),
           ),
@@ -340,7 +399,8 @@ class _StatusBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: (isActive ? AppColors.green : AppColors.orange).withValues(alpha: 0.13),
+        color: (isActive ? AppColors.green : AppColors.orange)
+            .withValues(alpha: 0.13),
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
@@ -374,19 +434,26 @@ class _TxRow extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.point_of_sale_rounded, color: AppColors.cyan, size: 20),
+          const Icon(Icons.point_of_sale_rounded,
+              color: AppColors.cyan, size: 20),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
               tx['description']?.toString() ?? 'Paiement marchand',
-              style: const TextStyle(color: AppColors.text, fontSize: 13, fontWeight: FontWeight.w700),
+              style: const TextStyle(
+                  color: AppColors.text,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
           ),
           Text(
             '+ ${Money.format(amount, 'CDF')}',
-            style: const TextStyle(color: AppColors.green, fontSize: 13, fontWeight: FontWeight.w900),
+            style: const TextStyle(
+                color: AppColors.green,
+                fontSize: 13,
+                fontWeight: FontWeight.w900),
           ),
           const SizedBox(width: 8),
           _StatusDot(status: status),
@@ -404,9 +471,14 @@ class _StatusDot extends StatelessWidget {
   Widget build(BuildContext context) {
     Color color;
     switch (status.toUpperCase()) {
-      case 'SUCCESS': color = AppColors.green; break;
-      case 'PENDING': color = AppColors.gold; break;
-      default: color = AppColors.red;
+      case 'SUCCESS':
+        color = AppColors.green;
+        break;
+      case 'PENDING':
+        color = AppColors.gold;
+        break;
+      default:
+        color = AppColors.red;
     }
     return Container(
       width: 8,
@@ -431,7 +503,8 @@ class _EmptyTx extends StatelessWidget {
       child: const Center(
         child: Column(
           children: [
-            Icon(Icons.receipt_long_rounded, color: AppColors.textSoft, size: 36),
+            Icon(Icons.receipt_long_rounded,
+                color: AppColors.textSoft, size: 36),
             SizedBox(height: 8),
             Text('Aucune transaction pour l\'instant',
                 style: TextStyle(color: AppColors.textSoft, fontSize: 13)),
@@ -476,8 +549,10 @@ class _ReceiveSheetState extends State<_ReceiveSheet> {
     final palette = MbongoThemeController.current;
     final amount = _amountCtrl.text.trim();
     final merchantId = widget.merchant['id']?.toString() ?? '';
-    final merchantName = Uri.encodeComponent(widget.merchant['name']?.toString() ?? '');
-    final qrData = 'mbongo://pay?merchantId=$merchantId&name=$merchantName&role=merchant${amount.isNotEmpty ? '&amount=$amount' : ''}';
+    final merchantName =
+        Uri.encodeComponent(widget.merchant['name']?.toString() ?? '');
+    final qrData =
+        'mbongo://pay?merchantId=$merchantId&name=$merchantName&role=merchant${amount.isNotEmpty ? '&amount=$amount' : ''}';
 
     return Container(
       margin: const EdgeInsets.all(12),
@@ -490,7 +565,10 @@ class _ReceiveSheetState extends State<_ReceiveSheet> {
         mainAxisSize: MainAxisSize.min,
         children: [
           const Text('Recevoir un paiement',
-              style: TextStyle(color: AppColors.text, fontSize: 18, fontWeight: FontWeight.w900)),
+              style: TextStyle(
+                  color: AppColors.text,
+                  fontSize: 18,
+                  fontWeight: FontWeight.w900)),
           const SizedBox(height: 16),
           TextField(
             controller: _amountCtrl,
@@ -508,12 +586,16 @@ class _ReceiveSheetState extends State<_ReceiveSheet> {
               color: Colors.white,
               borderRadius: BorderRadius.circular(16),
             ),
-            child: QrImageView(data: qrData, version: QrVersions.auto, size: 180),
+            child:
+                QrImageView(data: qrData, version: QrVersions.auto, size: 180),
           ),
           const SizedBox(height: 12),
           Text(
             widget.merchant['name']?.toString() ?? '',
-            style: const TextStyle(color: AppColors.text, fontSize: 14, fontWeight: FontWeight.w800),
+            style: const TextStyle(
+                color: AppColors.text,
+                fontSize: 14,
+                fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 4),
           Text(qrData,

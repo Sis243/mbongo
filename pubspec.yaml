@@ -2,7 +2,7 @@ name: mbongo
 description: "MBONGO V3"
 publish_to: "none"
 
-version: 1.0.0+1
+version: 1.0.18+20
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -48,13 +48,14 @@ dependencies:
   package_info_plus: ^8.0.0
   # URL launcher (store updates, liens externes)
   url_launcher: ^6.3.0
+  # Keep the native launch plugin available to Android's generated registry.
+  flutter_native_splash: ^2.4.3
 
 dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^6.0.0
   flutter_launcher_icons: ^0.14.1
-  flutter_native_splash: ^2.4.3
 
 flutter:
   uses-material-design: true

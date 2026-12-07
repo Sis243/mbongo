@@ -1,0 +1,465 @@
+.toll-app {
+  --navy: #153e64;
+  --ink: #142d43;
+  --muted: #526879;
+  --line: #cfdae3;
+  --paper: #f2f5f8;
+  min-height: 100dvh;
+  background: var(--paper);
+  color: var(--ink);
+  font-family: Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+}
+.toll-app * {
+  box-sizing: border-box;
+}
+.toll-app a {
+  color: var(--navy);
+  text-underline-offset: 3px;
+}
+.toll-app button,
+.toll-app input,
+.toll-app select {
+  font: inherit;
+}
+.toll-app button {
+  cursor: pointer;
+  min-height: 48px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  color: var(--ink);
+  padding: 11px 18px;
+  font-weight: 700;
+}
+.toll-app button:disabled {
+  opacity: 0.5;
+  cursor: wait;
+}
+.toll-app button:focus-visible,
+.toll-app a:focus-visible,
+.toll-app input:focus-visible,
+.toll-app select:focus-visible {
+  outline: 3px solid #cf9637;
+  outline-offset: 3px;
+}
+.toll-app .primary {
+  background: var(--navy);
+  color: white;
+  border-color: var(--navy);
+}
+.toll-app .danger {
+  color: #a62727;
+  border-color: #ba7878;
+}
+.toll-app .scan-button {
+  min-height: 100px;
+  font-size: 24px;
+  width: 100%;
+  background: var(--navy);
+  color: white;
+  border: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+.toll-app input,
+.toll-app select {
+  display: block;
+  min-height: 50px;
+  width: 100%;
+  border: 1px solid #94a9b9;
+  border-radius: 8px;
+  background: white;
+  padding: 10px 12px;
+  color: #142d43;
+  margin: 6px 0 14px;
+}
+.toll-app input[type="checkbox"] {
+  display: inline-block;
+  width: 22px;
+  min-height: 22px;
+  margin: 0 10px 0 0;
+  vertical-align: middle;
+}
+.toll-app label {
+  font-size: 14px;
+  font-weight: 700;
+  display: block;
+}
+.toll-app h1 {
+  font-size: clamp(25px, 4vw, 36px);
+  line-height: 1.18;
+  letter-spacing: -0.6px;
+  margin: 0 0 9px;
+  font-weight: 750;
+}
+.toll-app h2 {
+  font-size: 20px;
+  font-weight: 700;
+  margin: 0 0 16px;
+}
+.toll-app h3 {
+  font-size: 16px;
+  font-weight: 700;
+}
+.toll-app p {
+  margin: 0 0 14px;
+}
+.toll-app .muted {
+  color: var(--muted);
+  font-size: 14px;
+}
+.toll-app .demo-banner {
+  padding: 8px 20px;
+  background: #f6e9c8;
+  color: #644500;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  border-bottom: 1px solid #d6b673;
+}
+.toll-app .topbar {
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 16px 28px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+}
+.toll-app .brand {
+  font-size: 20px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  color: var(--navy);
+}
+.toll-app .brand small {
+  font-size: 12px;
+  color: var(--muted);
+  letter-spacing: 2px;
+  margin-left: 15px;
+}
+.toll-app .shell {
+  max-width: 1180px;
+  margin: auto;
+  padding: 30px 24px;
+}
+.toll-app .narrow {
+  max-width: 540px;
+  margin: 48px auto;
+  padding: 28px;
+}
+.toll-app .card {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 24px;
+  margin-bottom: 20px;
+}
+.toll-app .hero {
+  background: var(--navy);
+  color: white;
+  border: 0;
+}
+.toll-app .hero .muted {
+  color: #d2e1ee;
+}
+.toll-app .hero .eyebrow {
+  color: #e7c579;
+}
+.toll-app .eyebrow {
+  text-transform: uppercase;
+  font-size: 11px;
+  letter-spacing: 2px;
+  font-weight: 700;
+  margin-bottom: 10px;
+  color: var(--muted);
+}
+.toll-app .grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 24px;
+}
+.toll-app .stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  margin: 20px 0;
+}
+.toll-app .stat {
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 17px;
+}
+.toll-app .stat strong {
+  font-size: 23px;
+  display: block;
+  letter-spacing: -0.6px;
+}
+.toll-app .stat span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.toll-app .row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.toll-app .between {
+  justify-content: space-between;
+}
+.toll-app .tabs {
+  display: flex;
+  gap: 8px;
+  margin: 22px 0;
+  flex-wrap: wrap;
+}
+.toll-app .tabs button[aria-current="page"] {
+  background: var(--navy);
+  color: white;
+}
+.toll-app .pill {
+  display: inline-block;
+  border-radius: 30px;
+  background: #e7edf3;
+  color: var(--navy);
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+.toll-app .pill.good {
+  background: #deefe5;
+  color: #155335;
+}
+.toll-app .pill.wait {
+  background: #fff0c9;
+  color: #765300;
+}
+.toll-app .pill.bad {
+  background: #fbe5e5;
+  color: #862323;
+}
+.toll-app .amount {
+  font-size: clamp(30px, 6vw, 42px);
+  font-weight: 750;
+  letter-spacing: -1px;
+  margin: 16px 0;
+}
+.toll-app .detail {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  border-bottom: 1px solid #e4eaf0;
+  padding: 10px 0;
+  font-size: 14px;
+}
+.toll-app .detail span {
+  color: var(--muted);
+}
+.toll-app .detail strong {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.toll-app .notice {
+  border-left: 4px solid #c3923c;
+  padding: 12px 16px;
+  background: #fcf7ea;
+  font-size: 14px;
+  margin: 16px 0;
+}
+.toll-app .error {
+  background: #fbecec;
+  color: #8c2424;
+  border: 1px solid #e2bcbc;
+  padding: 14px 18px;
+  border-radius: 10px;
+  margin: 18px 0;
+  overflow-wrap: anywhere;
+}
+.toll-app .success {
+  background: #e0f0e6;
+  color: #175536;
+  padding: 14px 18px;
+  border-radius: 10px;
+  margin: 16px 0;
+}
+.toll-app .table-wrap {
+  overflow-x: auto;
+}
+.toll-app table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+}
+.toll-app th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 700;
+  background: #f4f7fa;
+}
+.toll-app td,
+.toll-app th {
+  padding: 13px 10px;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.toll-app td button {
+  font-size: 12px;
+  min-height: 38px;
+  padding: 6px 10px;
+}
+.toll-app video {
+  width: 100%;
+  max-height: 370px;
+  background: #152d40;
+  border-radius: 12px;
+}
+.toll-app .receipt {
+  max-width: 420px;
+  margin: auto;
+  background: white;
+  padding: 10px;
+  border: 1px solid var(--line);
+  font-family: Arial, sans-serif;
+  font-size: 12px;
+  line-height: 1.25;
+}
+.toll-app .receipt .brand {
+  text-align: center;
+  font-size: 18px;
+}
+.toll-app .receipt .eyebrow { font-size: 9px; letter-spacing: 1px; }
+.toll-app .receipt p { margin: 0 0 4px; font-size: 11px; }
+.toll-app .receipt h2 { font-size: 16px; margin: 0 0 4px; }
+.toll-app .receipt .amount { font-size: 25px; margin: 5px 0; }
+.toll-app .receipt .detail { font-size: 11px; padding: 2px 0; gap: 10px; }
+.toll-app .receipt .qr {
+  display: block;
+  margin: 8px auto;
+  width: 100px;
+  height: 100px;
+}
+.toll-app .receipt .reference {
+  text-align: center;
+  font-size: 8px;
+  overflow-wrap: anywhere;
+  margin: 6px 0;
+}
+.toll-app .receipt footer {
+  border-top: 1px dashed #a6b5bf;
+  margin-top: 8px;
+  padding-top: 7px;
+  font-size: 9px;
+  text-align: center;
+}
+.toll-app .online {
+  font-size: 12px;
+  font-weight: 700;
+  color: #315b43;
+}
+.toll-app .offline {
+  color: #9a3c2d;
+}
+.toll-app .empty {
+  text-align: center;
+  padding: 38px 12px;
+  color: var(--muted);
+}
+@media (max-width: 760px) {
+  .toll-app .topbar {
+    padding: 15px 18px;
+  }
+  .toll-app .shell {
+    padding: 22px 16px;
+  }
+  .toll-app .grid {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .toll-app .card {
+    padding: 20px;
+  }
+  .toll-app .stats {
+    gap: 8px;
+  }
+  .toll-app .stat {
+    padding: 12px 9px;
+  }
+  .toll-app .stat strong {
+    font-size: 17px;
+  }
+  .toll-app .narrow {
+    margin: 24px auto;
+    padding: 20px;
+  }
+  .toll-app .brand small {
+    display: block;
+    margin-left: 0;
+  }
+  .toll-app .stat span {
+    font-size: 11px;
+  }
+}
+@media print {
+  @page {
+    size: 80mm 120mm;
+    margin: 3mm;
+  }
+  .toll-app {
+    background: white;
+    min-height: 0;
+    line-height: 1.25;
+  }
+  html, body {
+    min-height: 0 !important;
+    height: auto !important;
+  }
+  .toll-app .no-print {
+    display: none !important;
+  }
+  .toll-app .receipt {
+    width: 74mm;
+    max-width: none;
+    border: 0;
+    padding: 0;
+    margin: 0;
+    break-inside: avoid;
+  }
+  .toll-app .receipt.print-58 {
+    width: 52mm;
+  }
+  .toll-app .receipt .qr {
+    width: 26mm;
+    height: 26mm;
+  }
+  .toll-app .receipt .amount {
+    font-size: 18px;
+    margin: 5px 0;
+  }
+  .toll-app .receipt .detail {
+    font-size: 10px;
+    padding: 1px 0;
+    gap: 5px;
+  }
+  .toll-app .receipt p { font-size: 9px; margin-bottom: 3px; }
+  .toll-app .receipt h2 { font-size: 12px; margin-bottom: 3px; }
+  .toll-app .receipt .brand { font-size: 16px; }
+  .toll-app .receipt .eyebrow { font-size: 7px; letter-spacing: 1px; margin-bottom: 4px; }
+  .toll-app .receipt .reference { font-size: 7px; margin: 4px 0; }
+  .toll-app .receipt footer { font-size: 7px; line-height: 1.25; margin-top: 5px; padding-top: 5px;
+  }
+  .toll-app .shell {
+    padding: 0;
+  }
+  .toll-app .grid {
+    display: block;
+  }
+  .toll-app .receipt-host {
+    display: block !important;
+  }
+}

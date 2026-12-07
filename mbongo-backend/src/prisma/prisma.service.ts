@@ -1,5 +1,6 @@
 import { Injectable, OnModuleInit } from '@nestjs/common';
 import { PrismaClient } from '@prisma/client';
+import { isTollCloudDemo } from '../toll/toll.cloud-demo';
 
 @Injectable()
 export class PrismaService extends PrismaClient implements OnModuleInit {
@@ -11,7 +12,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
       process.env.DATABASE_URL ??
       process.env.MBONGO_URL_UNPOOLED ??
       process.env.DATABASE_URL_UNPOOLED;
-    super({ datasources: { db: { url } } });
+    super({ datasources: { db: { url } }, ...(isTollCloudDemo() ? {transactionOptions:{maxWait:10000,timeout:25000}} : {}) });
   }
 
   async onModuleInit() {

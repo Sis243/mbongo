@@ -28,6 +28,8 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler { call, result ->
                 if (call.method == "isRooted") {
                     result.success(isDeviceRooted())
+                } else if (call.method == "initialPaymentLink") {
+                    result.success(if (intent.action == android.content.Intent.ACTION_VIEW) intent.dataString else null)
                 } else {
                     result.notImplemented()
                 }

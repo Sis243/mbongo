@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { PrismaService } from './prisma/prisma.service';
+import { androidRelease } from './config/app-release';
 
 @Injectable()
 export class AppService {
@@ -10,22 +11,30 @@ export class AppService {
       status: 'ok',
       service: 'mbongo-api',
       environment: process.env.NODE_ENV ?? 'development',
+      applicationEnvironment: process.env.MBONGO_ENVIRONMENT ?? 'unspecified',
       uptime: Math.round(process.uptime()),
       timestamp: new Date().toISOString(),
     };
   }
 
   async getVersion() {
-    const [latestSetting, forceSetting, urlSetting] = await Promise.all([
+    const [latestSetting, forceSetting, urlSetting, buildSetting] = await Promise.all([
       this.prisma.appSetting.findUnique({ where: { key: 'app_latest_version' } }),
       this.prisma.appSetting.findUnique({ where: { key: 'app_force_update' } }),
       this.prisma.appSetting.findUnique({ where: { key: 'app_download_url' } }),
+      this.prisma.appSetting.findUnique({ where: { key: 'app_latest_build_number' } }),
     ]);
 
+    const latestVersion = latestSetting?.value ?? process.env.APP_LATEST_VERSION ?? androidRelease.version;
+    const configuredBuild = buildSetting?.value ?? process.env.APP_LATEST_BUILD_NUMBER;
+    const build = configuredBuild === undefined || configuredBuild === null
+      ? (latestVersion === androidRelease.version ? androidRelease.buildNumber : null)
+      : Number(configuredBuild);
     return {
-      latestVersion: latestSetting?.value ?? process.env.APP_LATEST_VERSION ?? '3.0.2',
+      latestVersion,
+      buildNumber: build !== null && Number.isSafeInteger(build) && build > 0 ? build : null,
       forceUpdate: forceSetting?.value === 'true',
-      downloadUrl: urlSetting?.value ?? process.env.APP_DOWNLOAD_URL ?? null,
+      downloadUrl: urlSetting?.value ?? process.env.APP_DOWNLOAD_URL ?? androidRelease.downloadUrl,
       message: 'Une nouvelle version est disponible. Mettez à jour pour profiter des dernières améliorations.',
     };
   }

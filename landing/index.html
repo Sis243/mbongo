@@ -1,0 +1,331 @@
+﻿<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Mbongo — Envoyez, recevez et gérez votre argent mobile en RDC.">
+<title>Mbongo — Mobile Money pour la RDC</title>
+<style>
+  :root{--bg:#0F0F0D;--surface:#181610;--card:#211F16;--border:#2E2B1C;--gold:#C9A84C;--gold-lt:#E8C57A;--gold-dk:#9A7B30;--green:#2EC87A;--red:#E05252;--text:#F0EDE6;--soft:#9A9080;--softer:#5A5448;--radius:16px}
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  html{font-size:16px;scroll-behavior:smooth}
+  body{background:var(--bg);color:var(--text);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+  img{max-width:100%;display:block}
+  a{text-decoration:none;color:inherit}
+  .container{max-width:1120px;margin:0 auto;padding:0 24px}
+  nav{position:fixed;top:0;left:0;right:0;z-index:100;background:rgba(15,15,13,.72);backdrop-filter:blur(18px) saturate(1.4);border-bottom:1px solid var(--border)}
+  .nav-inner{max-width:1120px;margin:0 auto;padding:0 24px;display:flex;align-items:center;justify-content:space-between;height:64px}
+  .logo{display:flex;align-items:center;gap:10px;font-family:'Palatino Linotype','Book Antiqua',Palatino,Georgia,serif;font-size:1.5rem;font-weight:700;letter-spacing:-.02em}
+  .logo img{width:36px;height:36px;border-radius:10px;object-fit:cover}
+  .nav-links{display:flex;align-items:center;gap:32px}
+  .nav-links a{color:var(--soft);font-size:.9rem;font-weight:500;transition:color .2s}
+  .nav-links a:hover{color:var(--text)}
+  .btn-nav{background:var(--gold);color:#0F0F0D;padding:9px 20px;border-radius:10px;font-size:.875rem;font-weight:700;transition:background .2s,transform .15s;border:none;cursor:pointer;text-decoration:none;display:inline-block}
+  .btn-nav:hover{background:var(--gold-lt);transform:translateY(-1px)}
+  #hero{position:relative;min-height:100vh;display:flex;align-items:center;overflow:hidden}
+  #particles{position:absolute;inset:0;z-index:0}
+  .hero-content{position:relative;z-index:1;max-width:1120px;margin:0 auto;padding:100px 24px 80px;display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center}
+  .hero-badge{display:inline-flex;align-items:center;gap:8px;background:rgba(201,168,76,.12);border:1px solid rgba(201,168,76,.3);padding:6px 14px;border-radius:100px;font-size:.8rem;font-weight:600;color:var(--gold);letter-spacing:.04em;text-transform:uppercase;margin-bottom:28px}
+  .badge-dot{width:6px;height:6px;border-radius:50%;background:var(--green);box-shadow:0 0 8px var(--green);animation:pulse-dot 2s ease-in-out infinite}
+  @keyframes pulse-dot{0%,100%{opacity:1}50%{opacity:.4}}
+  h1{font-family:'Palatino Linotype','Book Antiqua',Palatino,Georgia,serif;font-size:clamp(2.6rem,5vw,4rem);font-weight:700;line-height:1.1;letter-spacing:-.03em;text-wrap:balance;margin-bottom:20px}
+  .headline-stroke{background:linear-gradient(135deg,var(--gold-lt) 0%,var(--gold) 45%,var(--gold-dk) 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;background-size:200% 100%;animation:shimmer 4s ease-in-out infinite}
+  @keyframes shimmer{0%,100%{background-position:0% 50%}50%{background-position:100% 50%}}
+  .hero-sub{font-size:1.1rem;line-height:1.7;color:var(--soft);max-width:480px;margin-bottom:36px}
+  .hero-ctas{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+  .btn-primary{display:inline-flex;align-items:center;gap:10px;background:var(--gold);color:#0F0F0D;padding:14px 28px;border-radius:14px;font-size:1rem;font-weight:700;transition:background .2s,transform .15s,box-shadow .2s;box-shadow:0 4px 24px rgba(201,168,76,.25)}
+  .btn-primary:hover{background:var(--gold-lt);transform:translateY(-2px);box-shadow:0 8px 32px rgba(201,168,76,.35)}
+  .btn-ghost{display:inline-flex;align-items:center;gap:8px;color:var(--soft);font-size:.95rem;font-weight:600;padding:14px 4px;transition:color .2s}
+  .btn-ghost:hover{color:var(--text)}
+  .phone-wrap{display:flex;justify-content:center;align-items:center}
+  .phone{width:260px;height:520px;background:var(--card);border-radius:44px;border:1.5px solid var(--border);box-shadow:0 0 0 6px rgba(255,255,255,.03),0 32px 80px rgba(0,0,0,.7),0 0 120px rgba(201,168,76,.08);position:relative;overflow:hidden;display:flex;flex-direction:column}
+  .phone::before{content:'';position:absolute;top:0;left:50%;transform:translateX(-50%);width:100px;height:28px;background:var(--bg);border-radius:0 0 20px 20px;z-index:10}
+  .phone-screen{flex:1;display:flex;flex-direction:column;padding:36px 16px 16px;background:linear-gradient(160deg,#1A1810 0%,#0F0F0D 100%)}
+  .phn-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:20px}
+  .phn-greeting{font-size:.65rem;color:var(--softer);font-weight:600}
+  .phn-name{font-size:.8rem;font-weight:700;color:var(--text);margin-top:2px}
+  .phn-avatar{width:28px;height:28px;border-radius:50%;background:linear-gradient(135deg,var(--gold),var(--gold-dk));display:flex;align-items:center;justify-content:center;font-size:.7rem;font-weight:800;color:#0F0F0D}
+  .phn-balance-card{background:linear-gradient(135deg,var(--gold-dk) 0%,var(--gold) 60%,var(--gold-lt) 100%);border-radius:16px;padding:16px;margin-bottom:14px}
+  .phn-bal-label{font-size:.6rem;font-weight:700;color:rgba(0,0,0,.55);letter-spacing:.08em;text-transform:uppercase;margin-bottom:4px}
+  .phn-bal-amount{font-size:1.3rem;font-weight:900;color:#0F0F0D;letter-spacing:-.02em}
+  .phn-bal-sub{font-size:.55rem;color:rgba(0,0,0,.5);margin-top:2px}
+  .phn-actions{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:14px}
+  .phn-action{display:flex;flex-direction:column;align-items:center;gap:4px}
+  .phn-action-icon{width:36px;height:36px;border-radius:12px;background:var(--card);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:1rem}
+  .phn-action-label{font-size:.5rem;color:var(--softer);font-weight:600;text-align:center}
+  .phn-txns{flex:1}
+  .phn-txn-title{font-size:.6rem;font-weight:700;color:var(--softer);letter-spacing:.06em;text-transform:uppercase;margin-bottom:8px}
+  .phn-txn{display:flex;align-items:center;gap:8px;margin-bottom:8px}
+  .phn-txn-icon{width:26px;height:26px;border-radius:8px;background:var(--surface);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:.7rem;flex-shrink:0}
+  .phn-txn-info{flex:1}
+  .phn-txn-name{font-size:.6rem;font-weight:700;color:var(--text)}
+  .phn-txn-date{font-size:.5rem;color:var(--softer)}
+  .phn-txn-amount{font-size:.65rem;font-weight:800;font-variant-numeric:tabular-nums}
+  .phn-txn-amount.out{color:var(--red)}
+  .phn-txn-amount.in{color:var(--green)}
+  .phn-nav{display:flex;justify-content:space-around;align-items:center;padding:10px 0;border-top:1px solid var(--border);background:var(--surface)}
+  .phn-nav-item{display:flex;flex-direction:column;align-items:center;gap:3px}
+  .phn-nav-icon{font-size:.9rem}
+  .phn-nav-label{font-size:.45rem;color:var(--softer);font-weight:600}
+  .phn-nav-item.active .phn-nav-label{color:var(--gold)}
+  #stats{border-top:1px solid var(--border);border-bottom:1px solid var(--border);background:var(--surface)}
+  .stats-grid{display:grid;grid-template-columns:repeat(4,1fr)}
+  .stat-item{padding:36px 24px;border-right:1px solid var(--border);text-align:center}
+  .stat-item:last-child{border-right:none}
+  .stat-value{font-family:'Palatino Linotype','Book Antiqua',Palatino,Georgia,serif;font-size:2.2rem;font-weight:700;color:var(--gold);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+  .stat-label{font-size:.8rem;color:var(--soft);margin-top:4px}
+  #features{padding:96px 0}
+  .section-eyebrow{font-size:.75rem;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--gold);margin-bottom:14px}
+  .section-title{font-family:'Palatino Linotype','Book Antiqua',Palatino,Georgia,serif;font-size:clamp(1.8rem,3.5vw,2.6rem);font-weight:700;letter-spacing:-.03em;text-wrap:balance;margin-bottom:14px}
+  .section-sub{font-size:1rem;color:var(--soft);max-width:560px;line-height:1.7}
+  .features-header{margin-bottom:56px}
+  .features-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+  .feat-card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);padding:28px;transition:border-color .25s,transform .2s,box-shadow .2s}
+  .feat-card:hover{border-color:rgba(201,168,76,.3);transform:translateY(-4px);box-shadow:0 12px 40px rgba(0,0,0,.4),0 0 40px rgba(201,168,76,.05)}
+  .feat-icon{width:48px;height:48px;border-radius:14px;background:rgba(201,168,76,.1);border:1px solid rgba(201,168,76,.2);display:flex;align-items:center;justify-content:center;font-size:1.4rem;margin-bottom:18px}
+  .feat-title{font-size:1.05rem;font-weight:700;margin-bottom:8px;color:var(--text)}
+  .feat-desc{font-size:.875rem;color:var(--soft);line-height:1.65}
+  #how{padding:96px 0;background:var(--surface)}
+  .how-grid{display:grid;grid-template-columns:1fr 1fr;gap:80px;align-items:center}
+  .steps{display:flex;flex-direction:column}
+  .step{display:flex;gap:20px;padding-bottom:36px;position:relative}
+  .step:last-child{padding-bottom:0}
+  .step-line{position:absolute;left:19px;top:44px;bottom:0;width:2px;background:linear-gradient(to bottom,var(--border),transparent)}
+  .step:last-child .step-line{display:none}
+  .step-num{width:40px;height:40px;border-radius:12px;flex-shrink:0;background:var(--card);border:1px solid var(--border);display:flex;align-items:center;justify-content:center;font-family:'Palatino Linotype',Georgia,serif;font-size:1.1rem;font-weight:700;color:var(--gold);position:relative;z-index:1}
+  .step-body{flex:1;padding-top:8px}
+  .step-title{font-size:1rem;font-weight:700;color:var(--text);margin-bottom:6px}
+  .step-desc{font-size:.875rem;color:var(--soft);line-height:1.65}
+  .how-visual{background:var(--card);border:1px solid var(--border);border-radius:24px;padding:32px;display:flex;flex-direction:column;gap:14px;position:relative;overflow:hidden}
+  .how-visual::after{content:'';position:absolute;bottom:-40px;right:-40px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle,rgba(201,168,76,.12),transparent 70%);pointer-events:none}
+  .transfer-card{background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px}
+  .tc-label{font-size:.7rem;color:var(--softer);font-weight:600;letter-spacing:.05em;text-transform:uppercase;margin-bottom:8px}
+  .tc-amount{font-size:1.6rem;font-weight:900;color:var(--text);font-variant-numeric:tabular-nums;letter-spacing:-.03em}
+  .tc-currency{font-size:.75rem;color:var(--soft);margin-left:4px}
+  .tc-divider{height:1px;background:var(--border);margin:12px 0}
+  .tc-contact{display:flex;align-items:center;gap:10px}
+  .tc-avatar{width:36px;height:36px;border-radius:50%;background:linear-gradient(135deg,#2E3A28,#1A2E16);display:flex;align-items:center;justify-content:center;font-size:.9rem;font-weight:700;color:var(--green);border:1px solid rgba(46,200,122,.2)}
+  .tc-contact-name{font-size:.85rem;font-weight:700;color:var(--text)}
+  .tc-contact-phone{font-size:.7rem;color:var(--softer)}
+  .tc-fee{font-size:.7rem;color:var(--soft);background:rgba(255,255,255,.03);border-radius:8px;padding:8px 12px}
+  .tc-fee strong{color:var(--green)}
+  .btn-confirm{width:100%;padding:13px;background:var(--gold);border:none;border-radius:12px;font-size:.9rem;font-weight:700;color:#0F0F0D;cursor:pointer;transition:background .2s}
+  .btn-confirm:hover{background:var(--gold-lt)}
+  .status-row{display:flex;align-items:center;gap:10px;background:rgba(46,200,122,.08);border:1px solid rgba(46,200,122,.2);border-radius:12px;padding:12px 16px}
+  .status-icon{font-size:1.1rem}
+  .status-text{font-size:.8rem;color:var(--green);font-weight:700}
+  .status-sub{font-size:.7rem;color:var(--softer);margin-top:2px}
+  #download{padding:96px 0}
+  .download-card{background:var(--card);border:1px solid var(--border);border-radius:28px;padding:64px 56px;text-align:center;position:relative;overflow:hidden}
+  .download-card::before{content:'';position:absolute;top:-80px;left:50%;transform:translateX(-50%);width:500px;height:300px;background:radial-gradient(ellipse,rgba(201,168,76,.07),transparent 70%);pointer-events:none}
+  .download-card h2{font-family:'Palatino Linotype','Book Antiqua',Palatino,Georgia,serif;font-size:clamp(1.8rem,3.5vw,2.8rem);font-weight:700;letter-spacing:-.03em;text-wrap:balance;margin-bottom:14px}
+  .download-card p{font-size:1rem;color:var(--soft);margin-bottom:36px;max-width:480px;margin-left:auto;margin-right:auto}
+  .download-btns{display:flex;gap:14px;justify-content:center;flex-wrap:wrap}
+  .btn-store{display:inline-flex;align-items:center;gap:12px;background:var(--text);color:var(--bg);padding:13px 22px;border-radius:14px;font-size:.9rem;font-weight:700;transition:background .2s,transform .15s}
+  .btn-store:hover{background:#fff;transform:translateY(-2px)}
+  .btn-store.gold{background:var(--gold)}
+  .btn-store.gold:hover{background:var(--gold-lt)}
+  .store-label{text-align:left}
+  .store-label small{display:block;font-size:.65rem;font-weight:500;opacity:.6}
+  .store-label strong{font-size:.95rem}
+  footer{border-top:1px solid var(--border);padding:48px 0}
+  .footer-inner{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:20px}
+  .footer-copy{font-size:.8rem;color:var(--softer)}
+  .footer-links{display:flex;gap:24px}
+  .footer-links a{font-size:.8rem;color:var(--softer);transition:color .2s}
+  .footer-links a:hover{color:var(--soft)}
+  @media(max-width:900px){.hero-content{grid-template-columns:1fr;gap:48px}.phone-wrap{display:none}.features-grid{grid-template-columns:1fr 1fr}.stats-grid{grid-template-columns:repeat(2,1fr)}.stat-item:nth-child(2){border-right:none}.how-grid{grid-template-columns:1fr;gap:48px}}
+  @media(max-width:600px){.nav-links{display:none}.features-grid{grid-template-columns:1fr}.download-card{padding:40px 24px}}
+  @media(prefers-reduced-motion:reduce){.headline-stroke{animation:none}.badge-dot{animation:none}}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="nav-inner">
+    <a href="#" class="logo">
+      <img src="/logo.png" alt="Mbongo" style="width:36px;height:36px;border-radius:10px;object-fit:cover;">
+      Mbongo
+    </a>
+    <div class="nav-links">
+      <a href="#features">Fonctionnalit&#233;s</a>
+      <a href="#how">Comment &#231;a marche</a>
+      <a href="#download" class="btn-nav">T&#233;l&#233;charger</a>
+    </div>
+  </div>
+</nav>
+
+<section id="hero">
+  <canvas id="particles" aria-hidden="true"></canvas>
+  <div class="hero-content">
+    <div>
+      <div class="hero-badge">
+        <span class="badge-dot" aria-hidden="true"></span>
+        Disponible en RDC
+      </div>
+      <h1><span class="headline-stroke">L&#8217;argent mobile,</span><br>simplement.</h1>
+      <p class="hero-sub">Envoyez, recevez et g&#233;rez votre argent depuis votre t&#233;l&#233;phone. Francs congolais et dollars am&#233;ricains, partout en R&#233;publique D&#233;mocratique du Congo.</p>
+      <div class="hero-ctas">
+        <a href="#download" class="btn-primary">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M3.18 23.76c.28.17.6.24.91.24.38 0 .75-.11 1.08-.32l12.1-6.89-2.9-2.9-11.19 9.87zm-1.18-20.8v18.08l10.07-9.04L2 2.96zm15.92 8.16l2.65-1.51c.57-.32.57-1.1 0-1.42l-2.65-1.51-3.07 3.07 3.07 3.07-3.07-3.07zm-3.07-3.07L4.77.43C4.45.21 4.08.1 3.71.1c-.31 0-.62.07-.91.24L12.9 9.55l2.93-3.3z"/></svg>
+          Android APK
+        </a>
+        <a href="#download" class="btn-primary" style="background:rgba(201,168,76,.15);color:var(--gold);box-shadow:none;border:1px solid rgba(201,168,76,.3);">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.7 9.05 7.4c1.29.07 2.18.74 2.93.8 1.11-.21 2.18-.9 3.37-.97 1.43-.08 2.75.53 3.63 1.44-3.32 1.98-2.76 6.37.6 7.6-.73 1.57-1.6 3.07-2.53 4.01zM12.03 7.25C11.88 5.02 13.69 3.17 15.77 3c.26 2.56-2.33 4.44-3.74 4.25z"/></svg>
+          iOS : non disponible
+        </a>
+        <a href="#features" class="btn-ghost">En savoir plus &rarr;</a>
+      </div>
+    </div>
+    <div class="phone-wrap">
+      <div class="phone">
+        <div class="phone-screen">
+          <div class="phn-header">
+            <div><div class="phn-greeting">Bonjour,</div><div class="phn-name">Jean-Paul M.</div></div>
+            <div class="phn-avatar">JP</div>
+          </div>
+          <div class="phn-balance-card">
+            <div class="phn-bal-label">Solde total</div>
+            <div class="phn-bal-amount">245 500 <span style="font-size:.7rem;font-weight:600">CDF</span></div>
+            <div class="phn-bal-sub">&#8776; 85,00 USD</div>
+          </div>
+          <div class="phn-actions">
+            <div class="phn-action"><div class="phn-action-icon">&#x2197;</div><div class="phn-action-label">Envoyer</div></div>
+            <div class="phn-action"><div class="phn-action-icon">&#x2199;</div><div class="phn-action-label">Recevoir</div></div>
+            <div class="phn-action"><div class="phn-action-icon">&#128241;</div><div class="phn-action-label">Recharge</div></div>
+            <div class="phn-action"><div class="phn-action-icon">&#127974;</div><div class="phn-action-label">Payer</div></div>
+          </div>
+          <div class="phn-txns">
+            <div class="phn-txn-title">R&#233;cent</div>
+            <div class="phn-txn"><div class="phn-txn-icon">&#x2197;</div><div class="phn-txn-info"><div class="phn-txn-name">Marie K.</div><div class="phn-txn-date">Aujourd&#8217;hui</div></div><div class="phn-txn-amount out">-15 000</div></div>
+            <div class="phn-txn"><div class="phn-txn-icon">&#x2199;</div><div class="phn-txn-info"><div class="phn-txn-name">Salaire</div><div class="phn-txn-date">Hier</div></div><div class="phn-txn-amount in">+200 000</div></div>
+            <div class="phn-txn"><div class="phn-txn-icon">&#128241;</div><div class="phn-txn-info"><div class="phn-txn-name">Vodacom</div><div class="phn-txn-date">07 ao&#251;t</div></div><div class="phn-txn-amount out">-5 000</div></div>
+          </div>
+        </div>
+        <div class="phn-nav">
+          <div class="phn-nav-item active"><div class="phn-nav-icon">&#127968;</div><div class="phn-nav-label">Accueil</div></div>
+          <div class="phn-nav-item"><div class="phn-nav-icon">&#x2195;</div><div class="phn-nav-label">Transferts</div></div>
+          <div class="phn-nav-item"><div class="phn-nav-icon">&#128202;</div><div class="phn-nav-label">Historique</div></div>
+          <div class="phn-nav-item"><div class="phn-nav-icon">&#128100;</div><div class="phn-nav-label">Profil</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="stats">
+  <div class="container">
+    <div class="stats-grid">
+      <div class="stat-item"><div class="stat-value">24/7</div><div class="stat-label">Service disponible</div></div>
+      <div class="stat-item"><div class="stat-value">0%</div><div class="stat-label">Frais sur premiers d&#233;p&#244;ts</div></div>
+      <div class="stat-item"><div class="stat-value">5+</div><div class="stat-label">R&#233;seaux de paiement</div></div>
+      <div class="stat-item"><div class="stat-value">2x</div><div class="stat-label">Devises (CDF &amp; USD)</div></div>
+    </div>
+  </div>
+</section>
+
+<section id="features">
+  <div class="container">
+    <div class="features-header">
+      <p class="section-eyebrow">Pourquoi Mbongo</p>
+      <h2 class="section-title">Tout ce dont vous avez besoin<br>dans une seule appli</h2>
+      <p class="section-sub">Con&#231;u pour la r&#233;alit&#233; quotidienne en RDC &#8212; que ce soit &#224; Kinshasa, Lubumbashi ou en province.</p>
+    </div>
+    <div class="features-grid">
+      <div class="feat-card"><div class="feat-icon">&#x26A1;</div><h3 class="feat-title">Transferts instantan&#233;s</h3><p class="feat-desc">Envoyez de l&#8217;argent &#224; n&#8217;importe quel num&#233;ro Mbongo en quelques secondes. Confirmation imm&#233;diate, 24h/24.</p></div>
+      <div class="feat-card"><div class="feat-icon">&#128241;</div><h3 class="feat-title">Recharge t&#233;l&#233;phonique</h3><p class="feat-desc">Rechargez votre forfait Vodacom, Airtel, Orange ou tout autre op&#233;rateur directement depuis l&#8217;appli.</p></div>
+      <div class="feat-card"><div class="feat-icon">&#128179;</div><h3 class="feat-title">Paiement de factures</h3><p class="feat-desc">Payez vos factures d&#8217;eau, d&#8217;&#233;lectricit&#233;, d&#8217;internet et autres services en quelques clics.</p></div>
+      <div class="feat-card"><div class="feat-icon">&#128177;</div><h3 class="feat-title">Double devise</h3><p class="feat-desc">G&#233;rez simultan&#233;ment des portefeuilles en francs congolais (CDF) et en dollars am&#233;ricains (USD).</p></div>
+      <div class="feat-card"><div class="feat-icon">&#128274;</div><h3 class="feat-title">KYC &amp; s&#233;curit&#233;</h3><p class="feat-desc">V&#233;rification d&#8217;identit&#233; en ligne, PIN s&#233;curis&#233;, et historique complet de toutes vos transactions.</p></div>
+      <div class="feat-card"><div class="feat-icon">&#127978;</div><h3 class="feat-title">R&#233;seau d&#8217;agents</h3><p class="feat-desc">D&#233;posez ou retirez de l&#8217;argent en esp&#232;ces aupr&#232;s de nos agents cash partenaires partout en RDC.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="how">
+  <div class="container">
+    <div class="how-grid">
+      <div>
+        <p class="section-eyebrow">Simple &amp; rapide</p>
+        <h2 class="section-title">Votre premier transfert<br>en 3 &#233;tapes</h2>
+        <div class="steps" style="margin-top:40px;">
+          <div class="step"><div class="step-line"></div><div class="step-num">1</div><div class="step-body"><h3 class="step-title">Cr&#233;ez votre compte</h3><p class="step-desc">Inscrivez-vous avec votre num&#233;ro de t&#233;l&#233;phone congolais. La v&#233;rification KYC prend moins de 5 minutes.</p></div></div>
+          <div class="step"><div class="step-line"></div><div class="step-num">2</div><div class="step-body"><h3 class="step-title">Alimentez votre portefeuille</h3><p class="step-desc">D&#233;posez via Mobile Money, Orange Money, ou via un agent cash Mbongo pr&#232;s de chez vous.</p></div></div>
+          <div class="step"><div class="step-line"></div><div class="step-num">3</div><div class="step-body"><h3 class="step-title">Envoyez et payez</h3><p class="step-desc">Entrez le num&#233;ro du destinataire, confirmez avec votre PIN, et le transfert est effectu&#233; en secondes.</p></div></div>
+        </div>
+      </div>
+      <div class="how-visual">
+        <div class="transfer-card">
+          <div class="tc-label">Montant &#224; envoyer</div>
+          <div class="tc-amount">50 000 <span class="tc-currency">CDF</span></div>
+          <div class="tc-divider"></div>
+          <div class="tc-contact">
+            <div class="tc-avatar">MK</div>
+            <div><div class="tc-contact-name">Marie Kabila</div><div class="tc-contact-phone">+243 99 000 0042</div></div>
+          </div>
+        </div>
+        <div class="tc-fee">Frais&#160;: <strong>Gratuit</strong> &#8212; Arriv&#233;e&#160;: <strong>imm&#233;diate</strong></div>
+        <button class="btn-confirm">Confirmer le transfert</button>
+        <div class="status-row">
+          <div class="status-icon">&#x2705;</div>
+          <div><div class="status-text">Transfert effectu&#233;</div><div class="status-sub">Marie a re&#231;u 50 000 CDF &#224; 14:32</div></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section id="download">
+  <div class="container">
+    <div class="download-card">
+      <p class="section-eyebrow" style="margin-bottom:16px;">Disponible maintenant</p>
+      <h2>Commencez &#224; utiliser<br><span class="headline-stroke">Mbongo aujourd&#8217;hui</span></h2>
+      <p>T&#233;l&#233;chargez la version Android sign&#233;e. Les fonctions dont le r&#232;glement n&#8217;est pas valid&#233; restent indisponibles.</p>
+      <div class="download-btns">
+        <a href="/downloads/mbongo-1.0.18.apk" class="btn-store gold" download>
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M3.18 23.76c.28.17.6.24.91.24.38 0 .75-.11 1.08-.32l12.1-6.89-2.9-2.9-11.19 9.87zm-1.18-20.8v18.08l10.07-9.04L2 2.96zm15.92 8.16l2.65-1.51c.57-.32.57-1.1 0-1.42l-2.65-1.51-3.07 3.07 3.07 3.07-3.07-3.07zm-3.07-3.07L4.77.43C4.45.21 4.08.1 3.71.1c-.31 0-.62.07-.91.24L12.9 9.55l2.93-3.3z"/></svg>
+          <div class="store-label"><small>T&#233;l&#233;chargement direct</small><strong>Android 1.0.18</strong></div>
+        </a>
+        <a href="#ios-status" class="btn-store" aria-disabled="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor"><path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.7 9.05 7.4c1.29.07 2.18.74 2.93.8 1.11-.21 2.18-.9 3.37-.97 1.43-.08 2.75.53 3.63 1.44-3.32 1.98-2.76 6.37.6 7.6-.73 1.57-1.6 3.07-2.53 4.01zM12.03 7.25C11.88 5.02 13.69 3.17 15.77 3c.26 2.56-2.33 4.44-3.74 4.25z"/></svg>
+          <div class="store-label"><small>Publication non effectu&#233;e</small><strong>iOS</strong></div>
+        </a>
+      </div>
+      <p id="ios-status" style="margin-top:24px;font-size:.9rem">iOS : aucune publication App Store ou TestFlight effectu&#233;e. Android : installation directe par APK, hors Google Play.</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="container">
+    <div class="footer-inner">
+      <div>
+        <div class="logo" style="margin-bottom:8px;font-size:1.2rem;">
+          <img src="/logo.png" alt="Mbongo" style="width:28px;height:28px;border-radius:8px;object-fit:cover;">
+          Mbongo
+        </div>
+        <div style="display:grid;gap:6px;justify-items:start;margin-top:18px"><img src="/cadeco-logo.png" alt="CADECO SA" style="width:190px;filter:brightness(0) invert(1)"><span style="color:#fff;font-size:.8rem">Votre banque de proximit&#233;</span></div><p class="footer-copy" style="margin-top:14px">&copy; 2026 CADECO SA. MBONGO. Tous droits r&#233;serv&#233;s.</p>
+      </div>
+      <div class="footer-links">
+        <a href="#">Confidentialit&#233;</a>
+        <a href="#">Conditions</a>
+        <a href="#">Contact</a>
+      </div>
+    </div>
+  </div>
+</footer>
+
+<script>
+(function(){var c=document.getElementById('particles'),x=c.getContext('2d'),W,H,p=[],r;
+if(window.matchMedia('(prefers-reduced-motion:reduce)').matches){c.style.display='none';return;}
+function rs(){W=c.width=innerWidth;H=c.height=innerHeight;}
+function mp(){return{x:Math.random()*W,y:Math.random()*H,r:Math.random()*1.2+.3,vx:(Math.random()-.5)*.18,vy:(Math.random()-.5)*.18,a:Math.random()*.5+.1,g:Math.random()>.65};}
+function in2(){var n=Math.min(Math.floor(W*H/8000),140);p=[];for(var i=0;i<n;i++)p.push(mp());}
+function dr(){x.clearRect(0,0,W,H);
+for(var i=0;i<p.length;i++){var q=p[i];x.beginPath();x.arc(q.x,q.y,q.r,0,Math.PI*2);x.fillStyle=q.g?'rgba(201,168,76,'+q.a+')':'rgba(240,237,230,'+(q.a*.4)+')';x.fill();q.x+=q.vx;q.y+=q.vy;if(q.x<0)q.x=W;else if(q.x>W)q.x=0;if(q.y<0)q.y=H;else if(q.y>H)q.y=0;}
+for(var i=0;i<p.length;i++)for(var j=i+1;j<p.length;j++){var dx=p[i].x-p[j].x,dy=p[i].y-p[j].y,d2=dx*dx+dy*dy;if(d2<10000){var a=(1-Math.sqrt(d2)/100)*.06;x.beginPath();x.moveTo(p[i].x,p[i].y);x.lineTo(p[j].x,p[j].y);x.strokeStyle='rgba(201,168,76,'+a+')';x.lineWidth=.5;x.stroke();}}
+r=requestAnimationFrame(dr);}
+rs();in2();dr();window.addEventListener('resize',function(){rs();in2();});})();
+</script>
+</body>
+</html>

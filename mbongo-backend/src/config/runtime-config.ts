@@ -2,8 +2,12 @@ import { ConfigService } from '@nestjs/config';
 
 const productionLikeEnvironments = new Set(['staging', 'production']);
 
+export function managedAccounts() {
+  return process.env.MBONGO_ACCOUNT_MODE === 'managed';
+}
+
 export function isProductionLike(environment = process.env.NODE_ENV) {
-  return productionLikeEnvironments.has(String(environment ?? '').toLowerCase());
+  return productionLikeEnvironments.has(String(environment ?? '').trim().toLowerCase());
 }
 
 export function requireRuntimeEnv(name: string, fallback?: string) {

@@ -22,4 +22,8 @@ describe('UsersService', () => {
   it('should be defined', () => {
     expect(service).toBeDefined();
   });
+
+  it('does not place a PIN hash or full merchant API key in the user profile', () => {
+    expect(service.toPublicUser({ id: 'a', pinHash: 'fictitious', merchantApiKey: 'fictitious-key' })).toEqual({ id: 'a' });
+  });
 });

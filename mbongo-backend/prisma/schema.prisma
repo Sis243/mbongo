@@ -8,6 +8,292 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+// Dedicated toll operations. These records are not bank accounts or customer wallets.
+enum TollPaymentStatus {
+  CREATED
+  PROCESSING
+  UNKNOWN
+  CONFIRMED
+  DECLINED
+  REFUNDED
+}
+enum TollSettlementStatus {
+  PENDING
+  CONFIRMED
+  EXCEPTION
+  REVERSED
+}
+enum TollPassageStatus {
+  UNAVAILABLE
+  AVAILABLE
+  CONSUMED
+  REVOKED
+}
+model TollCompany {
+  id String @id @default(uuid())
+  name String
+  status String @default("DRAFT")
+  currency String
+  contact String?
+  customerReference String?
+  registryKind String @default("LEGACY_GROUP")
+  address String?
+  city String?
+  province String?
+  country String @default("CD")
+  beneficiaryName String?
+  beneficiaryBankName String?
+  collectionRoute String @default("UNCONFIGURED")
+  mode String @default("DISABLED")
+  cashPolicy String @default("DISABLED")
+  policyVersion Int @default(0)
+  policyApprovedBy String?
+  policyApprovedAt DateTime? @db.Timestamptz(3)
+  bankReference String?
+  bankStatus String @default("UNVERIFIED")
+  bankHolder String?
+  pendingBankReference String?
+  bankRequestedBy String?
+  bankVerifiedBy String?
+  bankVerifiedAt DateTime? @db.Timestamptz(3)
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  sites TollSite[]
+  operators TollOperator[]
+  tickets TollTicket[]
+  funding TollFunding?
+  @@index([status, mode])
+}
+model TollSite {
+  id String @id @default(uuid())
+  companyId String
+  name String
+  timezone String @default("Africa/Kinshasa")
+  active Boolean @default(true)
+  company TollCompany @relation(fields: [companyId], references: [id])
+  assignments TollAssignment[]
+  shifts TollShift[]
+  tickets TollTicket[]
+  terminals TollTerminal[]
+  @@unique([companyId, name])
+  @@index([companyId, active])
+}
+model TollOperator {
+  id String @id @default(uuid())
+  companyId String
+  name String
+  phone String @unique
+  roles String[]
+  active Boolean @default(true)
+  passwordHash String
+  mustChangePassword Boolean @default(true)
+  temporaryExpiresAt DateTime? @db.Timestamptz(3)
+  credentialVersion Int @default(1)
+  perPaymentLimit Decimal @default(500000) @db.Decimal(18,2)
+  company TollCompany @relation(fields: [companyId], references: [id])
+  assignments TollAssignment[]
+  sessions TollSession[]
+  shifts TollShift[]
+  attempts TollAttempt[]
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([companyId, active])
+}
+model TollAssignment {
+  operatorId String
+  siteId String
+  operator TollOperator @relation(fields: [operatorId], references: [id])
+  site TollSite @relation(fields: [siteId], references: [id])
+  @@id([operatorId, siteId])
+  @@index([siteId])
+}
+model TollSession {
+  id String @id @default(uuid())
+  tokenHash String @unique
+  operatorId String
+  credentialVersion Int
+  expiresAt DateTime @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
+  operator TollOperator @relation(fields: [operatorId], references: [id])
+  @@index([operatorId, revokedAt])
+  @@index([expiresAt])
+}
+model TollTerminal {
+  id String @id @default(uuid())
+  siteId String
+  reference String @unique
+  label String
+  active Boolean @default(true)
+  capabilities String[]
+  site TollSite @relation(fields: [siteId], references: [id])
+  shifts TollShift[]
+  @@index([siteId, active])
+}
+model TollShift {
+  id String @id @default(uuid())
+  operatorId String
+  siteId String
+  terminalId String?
+  // Nullable unique key guarantees one unclosed shift per operator.
+  activeOperatorId String? @unique
+  status String @default("OPEN")
+  openingAmount Decimal @default(0) @db.Decimal(18,2)
+  declaredCash Decimal? @db.Decimal(18,2)
+  expectedCash Decimal? @db.Decimal(18,2)
+  cashVariance Decimal? @db.Decimal(18,2)
+  remittedCash Decimal? @db.Decimal(18,2)
+  depositReference String?
+  depositConfirmedAt DateTime? @db.Timestamptz(3)
+  reviewReason String?
+  reviewedBy String?
+  openedAt DateTime @default(now()) @db.Timestamptz(3)
+  submittedAt DateTime? @db.Timestamptz(3)
+  closedAt DateTime? @db.Timestamptz(3)
+  operator TollOperator @relation(fields: [operatorId], references: [id])
+  site TollSite @relation(fields: [siteId], references: [id])
+  terminal TollTerminal? @relation(fields: [terminalId], references: [id])
+  attempts TollAttempt[]
+  @@index([siteId, status, openedAt])
+  @@index([operatorId, openedAt])
+}
+model TollTicket {
+  id String @id @default(uuid())
+  companyId String
+  siteId String
+  issuer String
+  reference String
+  amount Decimal @db.Decimal(18,2)
+  fee Decimal @default(0) @db.Decimal(18,2)
+  currency String
+  category String?
+  plate String?
+  expiresAt DateTime @db.Timestamptz(3)
+  cancelled Boolean @default(false)
+  source String
+  sourceDigest String
+  company TollCompany @relation(fields: [companyId], references: [id])
+  site TollSite @relation(fields: [siteId], references: [id])
+  attempt TollAttempt?
+  @@unique([companyId, issuer, reference])
+  @@index([siteId, expiresAt])
+}
+model TollAttempt {
+  id String @id @default(uuid())
+  ticketId String @unique
+  operatorId String
+  shiftId String
+  idempotencyKey String
+  method String
+  mode String
+  amount Decimal @db.Decimal(18,2)
+  fee Decimal @db.Decimal(18,2)
+  total Decimal @db.Decimal(18,2)
+  currency String
+  policyVersion Int
+  beneficiaryReference String
+  snapshot Json
+  paymentStatus TollPaymentStatus @default(CREATED)
+  settlementStatus TollSettlementStatus @default(PENDING)
+  passageStatus TollPassageStatus @default(UNAVAILABLE)
+  receiptToken String? @unique
+  receiptReference String? @unique
+  providerReference String? @unique
+  bankReference String? @unique
+  fundingReference String?
+  confirmedAt DateTime? @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+  consumedBy String?
+  refundedAt DateTime? @db.Timestamptz(3)
+  refundReason String?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  ticket TollTicket @relation(fields: [ticketId], references: [id])
+  operator TollOperator @relation(fields: [operatorId], references: [id])
+  shift TollShift @relation(fields: [shiftId], references: [id])
+  provider TollProviderConfirmation?
+  postings TollPosting[]
+  events TollOutbox[]
+  prints TollPrintEvent[]
+  @@unique([operatorId, idempotencyKey])
+  @@index([shiftId, paymentStatus])
+  @@index([settlementStatus, createdAt])
+}
+model TollFunding {
+  id String @id @default(uuid())
+  companyId String @unique
+  ownerReference String
+  currency String
+  available Decimal @db.Decimal(18,2)
+  mode String
+  company TollCompany @relation(fields: [companyId], references: [id])
+}
+// The provider below is a durable DEMONSTRATION register, never a live acquirer.
+model TollProviderConfirmation {
+  id String @id @default(uuid())
+  attemptId String @unique
+  approvalTokenHash String? @unique
+  status String
+  reference String @unique
+  amount Decimal @db.Decimal(18,2)
+  currency String
+  evidence String
+  approvedAt DateTime? @db.Timestamptz(3)
+  expiresAt DateTime @db.Timestamptz(3)
+  attempt TollAttempt @relation(fields: [attemptId], references: [id])
+}
+model TollPosting {
+  id String @id @default(uuid())
+  attemptId String
+  kind String
+  reference String @unique
+  amount Decimal @db.Decimal(18,2)
+  currency String
+  sourceReference String
+  mode String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  attempt TollAttempt @relation(fields: [attemptId], references: [id])
+  @@unique([attemptId, kind])
+}
+model TollOutbox {
+  id String @id @default(uuid())
+  attemptId String
+  kind String
+  payload Json
+  status String @default("PENDING")
+  attempts Int @default(0)
+  lastError String?
+  nextAttemptAt DateTime @default(now()) @db.Timestamptz(3)
+  deliveredAt DateTime? @db.Timestamptz(3)
+  attempt TollAttempt @relation(fields: [attemptId], references: [id])
+  @@unique([attemptId, kind])
+  @@index([status, nextAttemptAt])
+}
+model TollPrintEvent {
+  id String @id @default(uuid())
+  attemptId String
+  operatorId String
+  duplicate Boolean
+  outcome String
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  attempt TollAttempt @relation(fields: [attemptId], references: [id])
+  @@index([attemptId, createdAt])
+}
+model TollAudit {
+  id String @id @default(uuid())
+  companyId String?
+  actorId String
+  action String
+  targetId String
+  details Json
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+  @@index([companyId, createdAt])
+  @@index([targetId, createdAt])
+}
+model TollRateBucket {
+  key String @id
+  count Int @default(1)
+  expiresAt DateTime @db.Timestamptz(3)
+  @@index([expiresAt])
+}
+
 enum TransactionStatus {
   PENDING
   SUCCESS
@@ -111,6 +397,7 @@ model User {
   phone     String     @unique
   email     String?    @unique
   pinHash   String
+  mustChangePin Boolean @default(false)
   fcmToken             String?
   backupPhone          String?
   status               UserStatus @default(ACTIVE)
@@ -136,6 +423,7 @@ model User {
   tontineContributions TontineContribution[]
   monthlyBudgets      MonthlyBudget[]
   paymentLinks        PaymentLink[]
+  businessApplications BusinessApplication[]
 
   @@index([status])
 }
@@ -160,8 +448,8 @@ model UserSession {
 
 model Wallet {
   id            String              @id @default(uuid())
-  balance       Float               @default(0)
-  usdBalance    Float               @default(0)
+  balance       Decimal               @default(0) @db.Decimal(18,2)
+  usdBalance    Decimal               @default(0) @db.Decimal(18,2)
   userId        String              @unique
   user          User                @relation(fields: [userId], references: [id])
   ledgerEntries WalletLedgerEntry[]
@@ -169,8 +457,8 @@ model Wallet {
 
 model ExchangeRate {
   id            String   @id @default("USD_CDF")
-  buyRate       Float    @default(2350)
-  sellRate      Float    @default(2250)
+  buyRate       Decimal    @default(2350) @db.Decimal(24,8)
+  sellRate      Decimal    @default(2250) @db.Decimal(24,8)
   baseCurrency  String   @default("USD")
   quoteCurrency String   @default("CDF")
   updatedAt     DateTime @updatedAt
@@ -180,8 +468,8 @@ model Transaction {
   id              String              @id @default(uuid())
   type            String
   status          TransactionStatus   @default(SUCCESS)
-  amount          Float
-  fee             Float               @default(0)
+  amount          Decimal @db.Decimal(18,2)
+  fee             Decimal               @default(0) @db.Decimal(18,2)
   currency        String              @default("CDF")
   idempotencyKey  String?             @unique
   senderId        String?
@@ -192,6 +480,10 @@ model Transaction {
   createdAt       DateTime            @default(now())
   updatedAt       DateTime            @updatedAt
   ledgerEntries   WalletLedgerEntry[]
+  merchantReceipt MerchantReceipt?
+  withdrawalCode WithdrawalCode?
+  paymentLinkSettlement PaymentLinkSettlement?
+  pendingPaymentLink PaymentLink? @relation("PendingPaymentLink")
   disputes        Dispute[]
   agent           CashAgent?          @relation(fields: [agentId], references: [id])
 
@@ -202,21 +494,60 @@ model Transaction {
   @@index([reference])
 }
 
+model BusinessApplication {
+  id String @id @default(uuid())
+  userId String
+  role String
+  status String @default("DRAFT")
+  businessName String
+  location String
+  policySnapshot String
+  legacyApproval Boolean @default(false)
+  submittedAt DateTime?
+  reviewedAt DateTime?
+  reviewedBy String?
+  reviewReason String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  user User @relation(fields: [userId], references: [id])
+  documents BusinessApplicationDocument[]
+  @@index([userId, role, status])
+  @@index([status, createdAt])
+}
+
+model BusinessApplicationDocument {
+  id String @id @default(uuid())
+  applicationId String
+  requirementId String
+  fileName String
+  mimeType String
+  size Int
+  content Bytes
+  reviewStatus String @default("PENDING")
+  reviewedBy String?
+  reviewedAt DateTime?
+  reviewReason String?
+  createdAt DateTime @default(now())
+  application BusinessApplication @relation(fields: [applicationId], references: [id])
+  @@unique([applicationId, requirementId])
+}
+
 model CashAgent {
   id                String          @id @default(uuid())
   code              String          @unique
   name              String
   phone             String?
   location          String?
-  status            CashAgentStatus @default(ACTIVE)
-  dailyCashInLimit  Float           @default(5000000)
-  dailyCashOutLimit Float           @default(5000000)
-  commissionBalance Float           @default(0)
+  status            CashAgentStatus @default(SUSPENDED)
+  dailyCashInLimit  Decimal           @default(5000000) @db.Decimal(18,2)
+  dailyCashOutLimit Decimal           @default(5000000) @db.Decimal(18,2)
+  commissionBalance Decimal           @default(0) @db.Decimal(18,2)
   createdAt         DateTime        @default(now())
   updatedAt         DateTime        @updatedAt
 
   transactions Transaction[]
   commissionPayouts CashAgentCommissionPayout[]
+  assignedWithdrawalCodes WithdrawalCode[]
 
   @@index([status])
   @@index([createdAt])
@@ -225,9 +556,9 @@ model CashAgent {
 model CashAgentCommissionPayout {
   id              String   @id @default(uuid())
   agentId         String
-  amount          Float
-  previousBalance Float
-  nextBalance     Float
+  amount          Decimal @db.Decimal(18,2)
+  previousBalance Decimal @db.Decimal(18,2)
+  nextBalance     Decimal @db.Decimal(18,2)
   reference       String?
   note            String?
   paidByAdminId   String?
@@ -245,9 +576,9 @@ model WalletLedgerEntry {
   transactionId String?
   entryType     String
   direction     String
-  amount        Float
-  balanceBefore Float
-  balanceAfter  Float
+  amount        Decimal @db.Decimal(18,2)
+  balanceBefore Decimal @db.Decimal(18,2)
+  balanceAfter  Decimal @db.Decimal(18,2)
   description   String?
   metadata      String?
   createdAt     DateTime     @default(now())
@@ -268,7 +599,7 @@ model VirtualCard {
   maskedPan  String
   last4      String
   expiry     String
-  balance    Float    @default(0)
+  balance    Decimal    @default(0) @db.Decimal(18,2)
   status     String   @default("ACTIVE")
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -284,9 +615,9 @@ model VirtualCardOperation {
   id            String   @id @default(uuid())
   cardId        String
   type          String
-  amount        Float?
-  balanceBefore Float?
-  balanceAfter  Float?
+  amount        Decimal? @db.Decimal(18,2)
+  balanceBefore Decimal? @db.Decimal(18,2)
+  balanceAfter  Decimal? @db.Decimal(18,2)
   statusBefore  String?
   statusAfter   String?
   actorType     String
@@ -327,6 +658,10 @@ model KycDocument {
   fileMimeType     String?
   providerRef      String?
   verificationData String?
+  reviewStatus     String @default("PENDING")
+  reviewedBy       String?
+  reviewedAt       DateTime?
+  reviewReason     String?
   createdAt        DateTime        @default(now())
 
   submission KycSubmission @relation(fields: [submissionId], references: [id])
@@ -470,7 +805,7 @@ model PaymentLink {
   createdByAdminId String?
   userId           String?
   title            String
-  amount           Float
+  amount           Decimal @db.Decimal(18,2)
   currency         String            @default("CDF")
   status           PaymentLinkStatus @default(ACTIVE)
   description      String?
@@ -483,10 +818,22 @@ model PaymentLink {
   updatedAt        DateTime          @updatedAt
 
   user             User?             @relation(fields: [userId], references: [id])
+  settlement       PaymentLinkSettlement?
+  pendingTransactionId String? @unique
+  pendingTransaction Transaction? @relation("PendingPaymentLink", fields: [pendingTransactionId], references: [id], onDelete: Restrict)
 
   @@index([status, createdAt])
   @@index([createdAt])
   @@index([userId])
+}
+
+model PaymentLinkSettlement {
+  id String @id @default(uuid())
+  linkId String @unique
+  transactionId String @unique
+  createdAt DateTime @default(now())
+  link PaymentLink @relation(fields: [linkId], references: [id], onDelete: Restrict)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Restrict)
 }
 
 model AdminUser {
@@ -500,6 +847,19 @@ model AdminUser {
   createdAt   DateTime @default(now())
 
   roles AdminUserRole[]
+  sessions AdminSession[]
+}
+
+model AdminSession {
+  id String @id @default(uuid())
+  adminId String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime @default(now())
+  admin AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+
+  @@index([adminId, revokedAt])
+  @@index([expiresAt])
 }
 
 model AdminRole {
@@ -568,7 +928,7 @@ model Merchant {
   category    String?
   location    String?
   status      MerchantStatus @default(PENDING)
-  dailyVolume Float          @default(0)
+  dailyVolume Decimal          @default(0) @db.Decimal(18,2)
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
 
@@ -601,11 +961,13 @@ model MerchantTerminal {
 }
 
 model MerchantReceipt {
+  transactionId String? @unique
+  transaction Transaction? @relation(fields: [transactionId], references: [id])
   id          String        @id @default(uuid())
   merchantId  String
   terminalId  String?
   method      String
-  amount      Float
+  amount      Decimal @db.Decimal(18,2)
   currency    String        @default("CDF")
   status      ReceiptStatus @default(SUCCESS)
   location    String?
@@ -639,31 +1001,42 @@ model WithdrawalCode {
   id          String   @id @default(uuid())
   code        String   @unique
   userId      String
-  amount      Float
+  amount      Decimal @db.Decimal(18,2)
+  fee         Decimal @default(0) @db.Decimal(18,2)
+  agentCommissionCdf Decimal @default(0) @db.Decimal(18,2)
+  idempotencyKey String? @unique
+  recipientPhone String?
+  note String?
+  commissionReferenceRate Decimal? @db.Decimal(24,8)
+  transactionId String? @unique
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: Restrict)
   currency    String   @default("CDF")
   status      String   @default("PENDING") // PENDING | USED | EXPIRED | CANCELLED
   expiresAt   DateTime
   usedAt      DateTime?
   usedByAgent String?
+  assignedAgentId String?
   createdAt   DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id])
+  assignedAgent CashAgent? @relation(fields: [assignedAgentId], references: [id], onDelete: Restrict)
 
   @@index([code])
   @@index([userId, status])
+  @@index([assignedAgentId])
 }
 
 model TransactionFee {
   id                     String   @id
   title                  String
-  fixedFee               Float    @default(0)
-  percentFee             Float    @default(0)
-  minAmount              Float    @default(0)
-  maxAmount              Float    @default(5000000)
-  dailyLimit             Float    @default(1000000)
-  monthlyLimit           Float    @default(30000000)
-  agentFixedCommission   Float    @default(250)
-  agentPercentCommission Float    @default(0.5)
+  fixedFee               Decimal    @default(0) @db.Decimal(18,2)
+  percentFee             Decimal    @default(0) @db.Decimal(12,6)
+  minAmount              Decimal    @default(0) @db.Decimal(18,2)
+  maxAmount              Decimal    @default(5000000) @db.Decimal(18,2)
+  dailyLimit             Decimal    @default(1000000) @db.Decimal(18,2)
+  monthlyLimit           Decimal    @default(30000000) @db.Decimal(18,2)
+  agentFixedCommission   Decimal    @default(250) @db.Decimal(18,2)
+  agentPercentCommission Decimal    @default(0.5) @db.Decimal(12,6)
   currency               String   @default("CDF")
   isActive               Boolean  @default(true)
   createdAt              DateTime @default(now())
@@ -678,7 +1051,7 @@ model Currency {
   name      String
   symbol    String
   rateLabel String
-  rate      Float    @default(1)
+  rate      Decimal    @default(1) @db.Decimal(24,8)
   isEnabled Boolean  @default(false)
   isDefault Boolean  @default(false)
   roles     String?
@@ -694,7 +1067,7 @@ model LinkedBankAccount {
   accountNumber String
   bankName      String   @default("Banque Partenaire")
   accountHolder String
-  balance       Float    @default(0)
+  balance       Decimal    @default(0) @db.Decimal(18,2)
   currency      String   @default("CDF")
   accountType   String   @default("Compte Courant")
   linkedAt      DateTime @default(now())
@@ -708,9 +1081,11 @@ model LinkedBankAccount {
 model OtpCode {
   id        String   @id @default(uuid())
   phone     String
+  email     String?
   code      String
   purpose   String   @default("register")
   used      Boolean  @default(false)
+  attempts  Int      @default(0)
   expiresAt DateTime
   createdAt DateTime @default(now())
 
@@ -827,8 +1202,8 @@ model SavingsGoal {
   userId       String
   name         String
   emoji        String?
-  targetAmount Float
-  savedAmount  Float     @default(0)
+  targetAmount Decimal @db.Decimal(18,2)
+  savedAmount  Decimal     @default(0) @db.Decimal(18,2)
   currency     String    @default("CDF")
   deadline     DateTime?
   status       String    @default("ACTIVE")
@@ -845,7 +1220,9 @@ model Tontine {
   name        String
   emoji       String?
   inviteCode  String          @unique
-  amount      Float
+  amount      Decimal @db.Decimal(18,2)
+  payoutFeePercent Decimal @default(0) @db.Decimal(12,6)
+  payoutFixedFee Decimal @default(0) @db.Decimal(18,2)
   currency    String          @default("CDF")
   frequency   String          @default("MONTHLY")
   maxMembers  Int
@@ -883,8 +1260,10 @@ model TontineRound {
   tontineId       String
   roundNumber     Int
   beneficiaryId   String
-  targetAmount    Float
-  collectedAmount Float                 @default(0)
+  targetAmount    Decimal @db.Decimal(18,2)
+  payoutFee       Decimal @default(0) @db.Decimal(18,2)
+  netPayoutAmount Decimal? @db.Decimal(18,2)
+  collectedAmount Decimal                 @default(0) @db.Decimal(18,2)
   status          String                @default("PENDING")
   dueDate         DateTime?
   completedAt     DateTime?
@@ -901,7 +1280,7 @@ model TontineContribution {
   id        String       @id @default(uuid())
   roundId   String
   userId    String
-  amount    Float
+  amount    Decimal @db.Decimal(18,2)
   currency  String       @default("CDF")
   paidAt    DateTime     @default(now())
 
@@ -916,7 +1295,7 @@ model MonthlyBudget {
   id          String   @id @default(uuid())
   userId      String
   category    String
-  limitAmount Float
+  limitAmount Decimal @db.Decimal(18,2)
   currency    String   @default("CDF")
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt

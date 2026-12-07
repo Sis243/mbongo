@@ -8,13 +8,25 @@ type RateLimitBucket = {
 const buckets = new Map<string, RateLimitBucket>();
 
 // Sensitive fields to redact from logs
-const REDACTED_FIELDS = new Set(['pin', 'password', 'accessToken', 'refreshToken', 'newPin', 'code', 'totpCode', 'pinHash']);
+const REDACTED_FIELDS = new Set(['pin', 'currentPin', 'password', 'accessToken', 'refreshToken', 'newPin', 'code', 'totpCode', 'pinHash']);
 
 // Rate limit rules: [windowMs, maxRequests]
 const RATE_RULES: Array<{ match: (method: string, path: string) => boolean; window: number; max: number; label: string }> = [
   {
+    label: 'payment-link-checkout',
+    match: (m, p) => m === 'POST' && /^\/public\/payment-links\/[^/]+\/external$/.test(p),
+    window: 60_000,
+    max: 10,
+  },
+  {
+    label: 'payment-link-status',
+    match: (_, p) => p.startsWith('/public/payment-links/'),
+    window: 60_000,
+    max: 60,
+  },
+  {
     label: 'auth-strict',
-    match: (m, p) => m === 'POST' && ['/auth/login', '/auth/register', '/auth/refresh', '/auth/reset-pin', '/admin-auth/login'].includes(p),
+    match: (m, p) => m === 'POST' && (p.startsWith('/auth/') || p.startsWith('/admin-auth/')),
     window: 60_000,
     max: 20,
   },
@@ -49,6 +61,10 @@ function checkRateLimit(key: string, windowMs: number, max: number): boolean {
   const current = buckets.get(key);
 
   if (!current || current.resetAt <= now) {
+    if (buckets.size >= 10000) {
+      for (const [entry, bucket] of buckets) if (bucket.resetAt <= now) buckets.delete(entry);
+      if (buckets.size >= 10000) return false;
+    }
     buckets.set(key, { count: 1, resetAt: now + windowMs });
     return true;
   }
@@ -70,7 +86,7 @@ export function authRateLimit(request: Request, response: Response, next: NextFu
 
   for (const rule of RATE_RULES) {
     if (!rule.match(request.method, request.path)) continue;
-    const key = `${rule.label}:${ip}:${request.path}`;
+    const key = `${rule.label}:${ip}`;
     if (!checkRateLimit(key, rule.window, rule.max)) {
       response.status(429).json({ message: 'Trop de requetes. Reessayez dans quelques instants.' });
       return;
@@ -90,7 +106,7 @@ export function requestLogger(request: Request, response: Response, next: NextFu
       level: response.statusCode >= 500 ? 'error' : response.statusCode >= 400 ? 'warn' : 'info',
       timestamp: new Date().toISOString(),
       method: request.method,
-      path: request.path,
+      path: request.route?.path ?? request.path.split('/').slice(0, 2).join('/'),
       statusCode: response.statusCode,
       durationMs,
       ip: request.ip,

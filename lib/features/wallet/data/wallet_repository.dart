@@ -13,28 +13,61 @@ class WalletRepository {
 
   Future<WalletData> fetchWallet() async {
     final walletResp = await _client.get('/wallet/me');
-    final txResp = await _client.get('/transactions');
-    final txList = txResp['data'];
-    final transactions = (txList is List)
-        ? txList
-            .map((e) => TxEntry.fromMap(Map<String, dynamic>.from(e as Map)))
-            .toList()
-        : <TxEntry>[];
-    final balancesList = walletResp['balances'];
-    final extraBalances = (balancesList is List)
-        ? balancesList
-            .map((e) => Map<String, dynamic>.from(e as Map))
-            .where((e) => e['currency']?.toString() != (walletResp['currency']?.toString() ?? 'CDF'))
+    final id = walletResp['id']?.toString();
+    final owner = walletResp['userId']?.toString();
+    if (owner == null || owner.isEmpty) {
+      throw const ApiException('Identité du portefeuille indisponible');
+    }
+    if (id == null || id.isEmpty) {
+      throw const ApiException('Portefeuille indisponible');
+    }
+    List<TxEntry> transactions = [];
+    var transactionsKnown = true;
+    try {
+      final txResp = await _client.get('/transactions');
+      final list = txResp['data'];
+      if (list is! List) throw const ApiException('Historique indisponible');
+      transactions = list
+          .map((entry) =>
+              TxEntry.fromMap(Map<String, dynamic>.from(entry as Map)))
+          .toList();
+    } catch (_) {
+      transactionsKnown = false;
+    }
+    double? readAmount(dynamic value) =>
+        value is num && value.isFinite ? value.toDouble() : null;
+    final list = walletResp['balances'];
+    final balances = list is List
+        ? list
+            .whereType<Map>()
+            .map((item) => Map<String, dynamic>.from(item))
             .toList()
         : <Map<String, dynamic>>[];
+    double? readPocket(String currency) {
+      for (final item in balances) {
+        if (item['currency'] == currency) return readAmount(item['balance']);
+      }
+      return currency == 'CDF' && walletResp['currency'] == 'CDF'
+          ? readAmount(walletResp['balance'])
+          : currency == 'USD'
+              ? readAmount(walletResp['usdBalance'])
+              : null;
+    }
 
+    final cdf = readPocket('CDF');
+    final usd = readPocket('USD');
     return WalletData(
-      id: walletResp['id']?.toString() ?? '',
-      balance: ((walletResp['balance'] ?? 0) as num).toDouble(),
-      currency: walletResp['currency']?.toString() ?? 'CDF',
-      transactions: transactions,
-      extraBalances: extraBalances,
-    );
+        id: id,
+        balance: cdf ?? 0,
+        balanceKnown: cdf != null,
+        currency: 'CDF',
+        extraBalances: [
+          {'currency': 'USD', 'balance': usd}
+        ],
+        transactions: transactions,
+        transactionsKnown: transactionsKnown,
+        ownerId: owner,
+        asOf: DateTime.now());
   }
 
   Future<List<TxEntry>> fetchLedger() async {
@@ -182,6 +215,7 @@ class WalletRepository {
 
   Future<Map<String, dynamic>> requestMoney({
     required double amount,
+    String currency = 'CDF',
     String? targetPhone,
     String? targetId,
     String? reason,
@@ -190,6 +224,7 @@ class WalletRepository {
   }) =>
       _client.post('/transactions/request-money', {
         'amount': amount,
+        'currency': currency,
         if (targetPhone != null) 'targetPhone': targetPhone,
         if (targetId != null) 'targetId': targetId,
         if (reason != null) 'reason': reason,
@@ -204,8 +239,10 @@ class WalletRepository {
     return list.map((e) => Map<String, dynamic>.from(e as Map)).toList();
   }
 
-  Future<Map<String, dynamic>> approveRequest(String id) =>
-      _client.post('/transactions/$id/approve', {});
+  Future<Map<String, dynamic>> approveRequest(String id,
+          {double? expectedFee}) =>
+      _client.post('/transactions/$id/approve',
+          {if (expectedFee != null) 'expectedFee': expectedFee});
 
   Future<Map<String, dynamic>> rejectRequest(String id) =>
       _client.post('/transactions/$id/reject', {});

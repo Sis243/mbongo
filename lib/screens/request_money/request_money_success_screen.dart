@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../core/theme/app_colors.dart';
+import '../../core/utils/money.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../widgets/common/mbongo_money_particles.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
@@ -12,6 +13,7 @@ class RequestMoneySuccessScreen extends StatelessWidget {
   final String channel;
   final String phone;
   final String reason;
+  final double fee;
 
   const RequestMoneySuccessScreen({
     super.key,
@@ -20,6 +22,7 @@ class RequestMoneySuccessScreen extends StatelessWidget {
     required this.channel,
     required this.phone,
     required this.reason,
+    this.fee = 0,
   });
 
   @override
@@ -50,10 +53,14 @@ class RequestMoneySuccessScreen extends StatelessWidget {
               ),
             ),
             SafeArea(
-              child: Padding(
+              child: SingleChildScrollView(
                 padding: const EdgeInsets.all(18),
                 child: Column(
                   children: [
+                    Text(
+                        'Après acceptation, vous recevrez ${Money.format(amount, currency)}. Frais du payeur : ${Money.format(fee, currency)} ; total à payer : ${Money.format(amount + fee, currency)}.',
+                        style: const TextStyle(color: AppColors.textSoft),
+                        textAlign: TextAlign.center),
                     const SizedBox(height: 10),
                     Container(
                       width: 128,
@@ -106,7 +113,7 @@ class RequestMoneySuccessScreen extends StatelessWidget {
                           ),
                           SizedBox(height: 8),
                           Text(
-                            "Le beneficiaire recevra votre demande selon le canal selectionne.",
+                            "Le destinataire doit accepter et payer la demande avant que votre wallet soit crédité.",
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               color: Color(0xFFE8EEF8),
@@ -136,7 +143,8 @@ class RequestMoneySuccessScreen extends StatelessWidget {
                       ),
                       child: Column(
                         children: [
-                          _row("Montant", "$currency ${amount.toStringAsFixed(2)}"),
+                          _row("Montant",
+                              "$currency ${amount.toStringAsFixed(2)}"),
                           const SizedBox(height: 12),
                           _row("Canal", channel),
                           const SizedBox(height: 12),
@@ -173,7 +181,7 @@ class RequestMoneySuccessScreen extends StatelessWidget {
                         ],
                       ),
                     ),
-                    const Spacer(),
+                    const SizedBox(height: 24),
                     SizedBox(
                       width: double.infinity,
                       child: OutlinedButton.icon(
@@ -188,20 +196,21 @@ class RequestMoneySuccessScreen extends StatelessWidget {
                           );
                         },
                         icon: const Icon(Icons.share_rounded),
-                        label: const Text('Partager le recu'),
+                        label: const Text('Partager la demande'),
                       ),
                     ),
                     const SizedBox(height: 10),
                     SizedBox(
                       width: double.infinity,
                       child: ElevatedButton(
-                      onPressed: () {
-                        Navigator.of(context).popUntil((route) => route.isFirst);
-                      },
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: palette.accentStrong,
-                      ),
-                      child: const Text("Retour a l'accueil"),
+                        onPressed: () {
+                          Navigator.of(context)
+                              .popUntil((route) => route.isFirst);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: palette.accentStrong,
+                        ),
+                        child: const Text("Retour a l'accueil"),
                       ),
                     ),
                   ],

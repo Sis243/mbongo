@@ -1,15 +1,20 @@
+import '../widgets/common/cadeco_brand.dart';
+import 'business/business_account_screen.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:flutter/services.dart';
 
 import '../core/theme/app_colors.dart';
 import '../core/theme/mbongo_theme.dart';
 import '../features/auth/presentation/auth_notifier.dart';
+import '../features/business/business_access_provider.dart';
 import '../services/auth_service.dart';
-import '../services/profile_persistence_service.dart';
+import '../services/kyc_guard_service.dart';
+import '../services/profile_photo_service.dart';
 import '../widgets/common/mbongo_money_particles.dart';
 import 'cards/virtual_cards_screen.dart';
 import 'profile/change_pin_screen.dart';
@@ -55,6 +60,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
       duration: const Duration(milliseconds: 900),
     )..forward();
     _loadProfileImage();
+    _recoverProfilePhoto();
     _loadKycState();
   }
 
@@ -93,6 +99,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   }
 
   Future<void> _loadKycState() async {
+    await KycGuardService.syncRemoteStatus();
     final selfiePath = await AuthService.getKycSelfiePath();
     final frontPath = await AuthService.getKycDocumentFrontPath();
     final backPath = await AuthService.getKycDocumentBackPath();
@@ -132,15 +139,18 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
 
   Future<void> _pickProfilePhoto(ImageSource source) async {
     try {
+      await AuthService.setProfilePhotoPickPending(true);
       final picked = await _picker.pickImage(
         source: source,
         imageQuality: 85,
+        maxWidth: 1024,
+        maxHeight: 1024,
         preferredCameraDevice: CameraDevice.front,
       );
 
       if (picked == null) return;
 
-      final imageFile = File(picked.path);
+      final imageFile = await ProfilePhotoService.save(picked);
       if (!await imageFile.exists()) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -151,13 +161,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
         return;
       }
 
+      if (!mounted) return;
       setState(() {
         _profileImage = imageFile;
       });
-
-      await AuthService.setProfileImagePath(imageFile.path);
-      await AuthService.setProfilePhotoVerified(true);
-      await ProfilePersistenceService.savePhotoVerified(true);
 
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -165,6 +172,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
           content: Text('Photo de profil mise a jour.'),
         ),
       );
+    } on PlatformException catch (error) {
+      if (!mounted) return;
+      final denied = error.code.toLowerCase().contains('denied') ||
+          error.code.toLowerCase().contains('restricted');
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(denied
+              ? 'Autorisez l’accès à la caméra ou aux photos dans les paramètres du téléphone, puis réessayez.'
+              : 'Impossible d’ouvrir la caméra ou la galerie. Réessayez ou choisissez l’autre option.')));
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -172,6 +187,23 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
           content: Text('Impossible d ajouter la photo pour le moment.'),
         ),
       );
+    } finally {
+      await AuthService.setProfilePhotoPickPending(false);
+    }
+  }
+
+  Future<void> _recoverProfilePhoto() async {
+    if (!Platform.isAndroid) return;
+    if (!await AuthService.isProfilePhotoPickPending()) return;
+    try {
+      final lost = await _picker.retrieveLostData();
+      if (lost.files?.isNotEmpty != true) return;
+      final image = await ProfilePhotoService.save(lost.files!.first);
+      if (mounted) setState(() => _profileImage = image);
+    } catch (_) {
+      /* A cancelled picker does not prevent opening the profile. */
+    } finally {
+      await AuthService.setProfilePhotoPickPending(false);
     }
   }
 
@@ -225,6 +257,19 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     final currentUser = ref.watch(authProvider).valueOrNull;
     final name = currentUser?.name ?? 'Client';
     final photoVerified = _kycStatus == 'valide';
+    final activity = ref.watch(businessAccessProvider);
+    final activityLabel = activity.when(
+      loading: () => 'Actualisation de votre activité…',
+      error: (_, __) => 'Statut professionnel à actualiser',
+      data: (data) {
+        final roles = approvedBusinessRoles(data);
+        return roles.contains('AGENT')
+            ? 'Agent validé · Accéder à mon espace'
+            : roles.contains('MERCHANT')
+                ? 'Marchand validé · Accéder à mon espace'
+                : 'Client · Demander un accès agent ou marchand';
+      },
+    );
 
     return Scaffold(
       backgroundColor: Colors.transparent,
@@ -245,189 +290,274 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
             children: [
               _buildHeader(name),
               const SizedBox(height: 18),
-              _animated(0, _buildIdentityBoard(
-                name: name,
-                photoVerified: photoVerified,
-              )),
-              if (currentUser?.email == null || (currentUser?.email ?? '').isEmpty) ...[
+              _animated(
+                  0,
+                  _buildIdentityBoard(
+                    name: name,
+                    photoVerified: photoVerified,
+                    activityLabel: activityLabel,
+                  )),
+              if (currentUser?.email == null ||
+                  (currentUser?.email ?? '').isEmpty) ...[
                 const SizedBox(height: 14),
                 _animated(1, _buildEmailPromptBanner(context)),
               ],
-                                  const SizedBox(height: 18),
-                                  _animated(2, _buildKycPanel(context)),
-                                  const SizedBox(height: 18),
-                                  _animated(3, _buildActionTile(
-                                    icon: Icons.qr_code_rounded,
-                                    title: 'Mon QR de paiement',
-                                    subtitle: 'Partager pour recevoir',
-                                    color: AppColors.gold,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(builder: (_) => const ShareProfileScreen()),
-                                      );
-                                    },
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(4, _buildActionTile(
-                                    icon: Icons.edit_rounded,
-                                    title: 'Modifier le profil',
-                                    subtitle: 'Nom et informations',
-                                    color: AppColors.cyan,
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const UpdateProfileScreen(),
-                                        ),
-                                      );
-                                    },
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(5, _buildActionTile(
-                                    icon: Icons.verified_user_rounded,
-                                    title: 'Statut KYC',
-                                    subtitle: _kycStatus == 'en_attente'
-                                        ? 'Dossier en attente'
-                                        : _kycStatus == 'valide'
-                                            ? 'Verification confirmee'
-                                            : _kycStatus == 'refuse'
-                                                ? 'Dossier a reprendre'
-                                                : 'Completer le dossier',
-                                    color: AppColors.cyan,
-                                    onTap: () async {
-                                      await Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                          builder: (_) => const KycStatusScreen(),
-                                        ),
-                                      );
-                                      if (!context.mounted) return;
-                                      await _loadKycState();
-                                    },
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(6, _buildActionTile(
-                                    icon: Icons.shield_outlined,
-                                    title: 'Securite',
-                                    subtitle: 'Biometrie et alertes',
-                                    color: MbongoThemeController.current.accent,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SecurityScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(7, _buildActionTile(
-                                    icon: Icons.pin_rounded,
-                                    title: 'Code PIN',
-                                    subtitle: 'Mettre a jour',
-                                    color: AppColors.gold,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ChangePinScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(8, _buildActionTile(
-                                    icon: Icons.credit_card_rounded,
-                                    title: 'Cartes',
-                                    subtitle: 'Voir les cartes MBONGO',
-                                    color: AppColors.primary,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VirtualCardsScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(9, _buildActionTile(
-                                    icon: Icons.settings_rounded,
-                                    title: 'Themes',
-                                    subtitle: 'Style et preferences',
-                                    color: AppColors.green,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(10, _buildActionTile(
-                                    icon: Icons.support_agent_rounded,
-                                    title: 'Support MBONGO',
-                                    subtitle: 'contact@mbongo.cd',
-                                    color: AppColors.orange,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SupportScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(11, _buildActionTile(
-                                    icon: Icons.help_outline_rounded,
-                                    title: 'FAQ',
-                                    subtitle: 'Questions rapides',
-                                    color: MbongoThemeController.current.accentStrong,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const FaqScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(12, _buildActionTile(
-                                    icon: Icons.privacy_tip_outlined,
-                                    title: 'Politique de confidentialité',
-                                    subtitle: 'Vos données et vos droits',
-                                    color: AppColors.cyan,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PrivacyPolicyScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(13, _buildActionTile(
-                                    icon: Icons.currency_exchange_rounded,
-                                    title: 'Taux de change',
-                                    subtitle: 'Cours des devises',
-                                    color: AppColors.cyan,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ExchangeRatesScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(14, _buildActionTile(
-                                    icon: Icons.group_add_rounded,
-                                    title: 'Parrainage',
-                                    subtitle: 'Invitez vos proches',
-                                    color: AppColors.green,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ReferralScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(15, _buildActionTile(
-                                    icon: Icons.gavel_rounded,
-                                    title: 'Litiges & Reclamations',
-                                    subtitle: 'Signalez un probleme',
-                                    color: AppColors.orange,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const DisputeScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(16, _buildActionTile(
-                                    icon: Icons.store_rounded,
-                                    title: 'Agents de cash',
-                                    subtitle: 'Trouver un agent pres de vous',
-                                    color: AppColors.primary,
-                                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AgentsScreen())),
-                                  )),
-                                  const SizedBox(height: 10),
-                                  _animated(17, _buildActionTile(
-                                    icon: Icons.logout_rounded,
-                                    title: 'Deconnexion',
-                                    subtitle: 'Fermer la session',
-                                    color: AppColors.red,
-                                    danger: true,
-                                    onTap: () async {
-                                      final confirmed = await showDialog<bool>(
-                                        context: context,
-                                        builder: (_) => AlertDialog(
-                                          title: const Text('Déconnexion'),
-                                          content: const Text('Voulez-vous vraiment fermer votre session ?'),
-                                          actions: [
-                                            TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
-                                            TextButton(
-                                              onPressed: () => Navigator.pop(context, true),
-                                              style: TextButton.styleFrom(foregroundColor: AppColors.red),
-                                              child: const Text('Se déconnecter', style: TextStyle(fontWeight: FontWeight.w800)),
-                                            ),
-                                          ],
-                                        ),
-                                      );
-                                      if (confirmed != true) return;
-                                      await ref.read(authProvider.notifier).logout();
-                                      if (!context.mounted) return;
-                                      context.go('/auth/login');
-                                    },
-                                  )),
-                                ],
-                              ),
-                            ],
-                          ),
-                        );
+              const SizedBox(height: 18),
+              _animated(2, _buildKycPanel(context)),
+              const SizedBox(height: 18),
+              _animated(
+                  3,
+                  _buildActionTile(
+                    icon: Icons.qr_code_rounded,
+                    title: 'Mon QR de paiement',
+                    subtitle: 'Partager pour recevoir',
+                    color: AppColors.gold,
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const ShareProfileScreen()),
+                      );
+                    },
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  4,
+                  _buildActionTile(
+                    icon: Icons.edit_rounded,
+                    title: 'Modifier le profil',
+                    subtitle: 'Nom et informations',
+                    color: AppColors.cyan,
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const UpdateProfileScreen(),
+                        ),
+                      );
+                    },
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  5,
+                  _buildActionTile(
+                    icon: Icons.verified_user_rounded,
+                    title: 'Statut KYC',
+                    subtitle: _kycStatus == 'en_attente'
+                        ? 'Dossier en attente'
+                        : _kycStatus == 'valide'
+                            ? 'Verification confirmee'
+                            : _kycStatus == 'refuse'
+                                ? 'Dossier a reprendre'
+                                : 'Completer le dossier',
+                    color: AppColors.cyan,
+                    onTap: () async {
+                      await Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => const KycStatusScreen(),
+                        ),
+                      );
+                      if (!context.mounted) return;
+                      await _loadKycState();
+                    },
+                  )),
+              const SizedBox(height: 10),
+              _buildActionTile(
+                icon: Icons.business_center_outlined,
+                title: 'Mon statut et mon activité',
+                subtitle: activityLabel,
+                color: MbongoThemeController.current.accent,
+                onTap: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const BusinessAccountScreen())),
+              ),
+              const SizedBox(height: 10),
+              _animated(
+                  6,
+                  _buildActionTile(
+                    icon: Icons.shield_outlined,
+                    title: 'Securite',
+                    subtitle: 'Biometrie et alertes',
+                    color: MbongoThemeController.current.accent,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const SecurityScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  7,
+                  _buildActionTile(
+                    icon: Icons.pin_rounded,
+                    title: 'Code PIN',
+                    subtitle: 'Mettre a jour',
+                    color: AppColors.gold,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const ChangePinScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  8,
+                  _buildActionTile(
+                    icon: Icons.credit_card_rounded,
+                    title: 'Cartes',
+                    subtitle: 'Voir les cartes MBONGO',
+                    color: AppColors.primary,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const VirtualCardsScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  9,
+                  _buildActionTile(
+                    icon: Icons.settings_rounded,
+                    title: 'Themes',
+                    subtitle: 'Style et preferences',
+                    color: AppColors.green,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const SettingsScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  10,
+                  _buildActionTile(
+                    icon: Icons.support_agent_rounded,
+                    title: 'Support MBONGO',
+                    subtitle: 'contact@mbongo.cd',
+                    color: AppColors.orange,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const SupportScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  11,
+                  _buildActionTile(
+                    icon: Icons.help_outline_rounded,
+                    title: 'FAQ',
+                    subtitle: 'Questions rapides',
+                    color: MbongoThemeController.current.accentStrong,
+                    onTap: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => const FaqScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  12,
+                  _buildActionTile(
+                    icon: Icons.privacy_tip_outlined,
+                    title: 'Politique de confidentialité',
+                    subtitle: 'Vos données et vos droits',
+                    color: AppColors.cyan,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const PrivacyPolicyScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  13,
+                  _buildActionTile(
+                    icon: Icons.currency_exchange_rounded,
+                    title: 'Taux de change',
+                    subtitle: 'Cours des devises',
+                    color: AppColors.cyan,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const ExchangeRatesScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  14,
+                  _buildActionTile(
+                    icon: Icons.group_add_rounded,
+                    title: 'Parrainage',
+                    subtitle: 'Invitez vos proches',
+                    color: AppColors.green,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const ReferralScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  15,
+                  _buildActionTile(
+                    icon: Icons.gavel_rounded,
+                    title: 'Litiges & Reclamations',
+                    subtitle: 'Signalez un probleme',
+                    color: AppColors.orange,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const DisputeScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  16,
+                  _buildActionTile(
+                    icon: Icons.store_rounded,
+                    title: 'Agents de cash',
+                    subtitle: 'Trouver un agent pres de vous',
+                    color: AppColors.primary,
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const AgentsScreen())),
+                  )),
+              const SizedBox(height: 10),
+              _animated(
+                  17,
+                  _buildActionTile(
+                    icon: Icons.logout_rounded,
+                    title: 'Deconnexion',
+                    subtitle: 'Fermer la session',
+                    color: AppColors.red,
+                    danger: true,
+                    onTap: () async {
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (_) => AlertDialog(
+                          title: const Text('Déconnexion'),
+                          content: const Text(
+                              'Voulez-vous vraiment fermer votre session ?'),
+                          actions: [
+                            TextButton(
+                                onPressed: () => Navigator.pop(context, false),
+                                child: const Text('Annuler')),
+                            TextButton(
+                              onPressed: () => Navigator.pop(context, true),
+                              style: TextButton.styleFrom(
+                                  foregroundColor: AppColors.red),
+                              child: const Text('Se déconnecter',
+                                  style:
+                                      TextStyle(fontWeight: FontWeight.w800)),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirmed != true) return;
+                      await ref.read(authProvider.notifier).logout();
+                      if (!context.mounted) return;
+                      context.go('/auth/login');
+                    },
+                  )),
+              const SizedBox(height: 24),
+              const Center(child: CadecoBrand()),
+            ],
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildHeader(String name) {
@@ -468,7 +598,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
     final palette = MbongoThemeController.current;
     return InkWell(
       borderRadius: BorderRadius.circular(14),
-      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const UpdateProfileScreen())),
+      onTap: () => Navigator.push(context,
+          MaterialPageRoute(builder: (_) => const UpdateProfileScreen())),
       child: Ink(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
         decoration: BoxDecoration(
@@ -482,11 +613,16 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
           const Expanded(
             child: Text(
               'Ajoutez votre email pour recevoir les codes OTP par email en cas de besoin.',
-              style: TextStyle(color: AppColors.gold, fontSize: 12.5, fontWeight: FontWeight.w700, height: 1.3),
+              style: TextStyle(
+                  color: AppColors.gold,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w700,
+                  height: 1.3),
             ),
           ),
           const SizedBox(width: 8),
-          Icon(Icons.arrow_forward_ios_rounded, color: palette.accent, size: 14),
+          Icon(Icons.arrow_forward_ios_rounded,
+              color: palette.accent, size: 14),
         ]),
       ),
     );
@@ -495,6 +631,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
   Widget _buildIdentityBoard({
     required String name,
     required bool photoVerified,
+    required String activityLabel,
   }) {
     return Container(
       padding: const EdgeInsets.all(18),
@@ -545,9 +682,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                       ),
                     ),
                     const SizedBox(height: 6),
-                    const Text(
-                      'Profil MBONGO',
-                      style: TextStyle(
+                    Text(
+                      activityLabel,
+                      style: const TextStyle(
                         color: AppColors.textSoft,
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -560,9 +697,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
           ),
           const SizedBox(height: 16),
           Text(
-            photoVerified ? 'Photo confirmee' : 'Ajoutez votre photo',
+            _profileImage != null ? 'Photo de profil' : 'Ajoutez votre photo',
             style: TextStyle(
-              color: photoVerified ? AppColors.green : MbongoThemeController.current.accent,
+              color: photoVerified
+                  ? AppColors.green
+                  : MbongoThemeController.current.accent,
               fontSize: 13,
               fontWeight: FontWeight.w700,
             ),
@@ -648,25 +787,32 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
             ),
           ),
           const SizedBox(height: 10),
-          _kycLine('Piece', _kycDocumentType),
-          _kycLine('Numero', _kycDocumentNumber.isEmpty ? 'A completer' : _kycDocumentNumber),
-          _kycLine('Feuille', _kycSheetName.isEmpty ? 'A completer' : _kycSheetName),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _kycThumb('Selfie', _kycSelfie),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _kycThumb('Recto', _kycDocumentFront),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _kycThumb('Verso', _kycDocumentBack),
-              ),
-            ],
-          ),
+          if (_kycStatus != 'valide' && _kycStatus != 'refuse') ...[
+            _kycLine('Piece', _kycDocumentType),
+            _kycLine(
+                'Numero',
+                _kycDocumentNumber.isEmpty
+                    ? 'A completer'
+                    : _kycDocumentNumber),
+            _kycLine('Feuille',
+                _kycSheetName.isEmpty ? 'A completer' : _kycSheetName),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _kycThumb('Selfie', _kycSelfie),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _kycThumb('Recto', _kycDocumentFront),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _kycThumb('Verso', _kycDocumentBack),
+                ),
+              ],
+            ),
+          ],
           const SizedBox(height: 12),
           SizedBox(
             width: double.infinity,
@@ -683,7 +829,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
               },
               icon: const Icon(Icons.arrow_forward_rounded),
               label: Text(
-                _kycStatus == 'valide' ? 'Voir le dossier' : 'Ouvrir le suivi KYC',
+                _kycStatus == 'valide'
+                    ? 'Identité vérifiée'
+                    : 'Ouvrir le suivi KYC',
               ),
             ),
           ),
@@ -828,9 +976,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
                   Text(
                     subtitle,
                     style: TextStyle(
-                      color: danger
-                          ? const Color(0xFFFFC7CE)
-                          : AppColors.textSoft,
+                      color:
+                          danger ? const Color(0xFFFFC7CE) : AppColors.textSoft,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
@@ -873,7 +1020,8 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen>
               width: 40,
               height: 40,
               decoration: BoxDecoration(
-                color: MbongoThemeController.current.accent.withValues(alpha: 0.10),
+                color: MbongoThemeController.current.accent
+                    .withValues(alpha: 0.10),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Icon(icon, color: MbongoThemeController.current.accent),

@@ -32,6 +32,12 @@ class AppStorage {
     ]);
   }
 
+  Future<void> saveTokens(
+      {required String accessToken, required String refreshToken}) async {
+    await _storage.write(key: _kRefresh, value: refreshToken);
+    await _storage.write(key: _kAccess, value: accessToken);
+  }
+
   Future<void> saveAccessToken(String token) =>
       _storage.write(key: _kAccess, value: token);
 
@@ -60,8 +66,7 @@ class AppStorage {
     return token != null && token.isNotEmpty;
   }
 
-  Future<void> saveBioCredentials(String phone, String pin) =>
-      Future.wait([
+  Future<void> saveBioCredentials(String phone, String pin) => Future.wait([
         _storage.write(key: _kBioPhone, value: phone),
         _storage.write(key: _kBioPin, value: pin),
       ]).then((_) {});

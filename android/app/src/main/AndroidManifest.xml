@@ -28,6 +28,13 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
 
+            <meta-data android:name="flutter_deeplinking_enabled" android:value="true" />
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="mbongo" android:host="mbongo.app" android:pathPrefix="/pay" />
+            </intent-filter>
         </activity>
 
         <meta-data
@@ -35,7 +42,7 @@
             android:value="2" />
         <meta-data
             android:name="com.google.firebase.messaging.default_notification_channel_id"
-            android:value="mbongo_channel" />
+            android:value="mbongo_voice_v3" />
 
     </application>
 </manifest>

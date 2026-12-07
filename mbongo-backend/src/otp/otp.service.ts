@@ -1,8 +1,11 @@
-import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
+import { financialTransaction } from '../common/financial-transaction';
+import { consumeOtp } from './consume-otp';
+import { BadRequestException, HttpException, Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import type { SmsAdapter } from '../sms/sms-adapter.interface';
 import { BrevoEmailService } from '../common/brevo-email.service';
 import { randomInt } from 'crypto';
+import { isProductionLike, managedAccounts } from '../config/runtime-config';
 
 @Injectable()
 export class OtpService {
@@ -17,68 +20,57 @@ export class OtpService {
   async requestOtp(
     phone: string,
     purpose: 'register' | 'login' | 'reset' = 'register',
-    emailAddress?: string,
-    name?: string,
+    _emailAddress?: string,
+    _name?: string,
   ) {
-    // Invalider les anciens codes
-    await this.prisma.$executeRaw`
-      UPDATE "OtpCode" SET "used" = true
-      WHERE "phone" = ${phone} AND "purpose" = ${purpose} AND "used" = false
-    `;
-
-    const code = String(randomInt(100000, 999999));
-    const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 min au lieu de 5 pour DRC
-
-    await this.prisma.$executeRaw`
-      INSERT INTO "OtpCode" ("id", "phone", "code", "purpose", "expiresAt")
-      VALUES (gen_random_uuid()::text, ${phone}, ${code}, ${purpose}, ${expiresAt})
-    `;
-
-    // Résoudre l'email depuis la DB si non fourni explicitement
-    let resolvedEmail = emailAddress;
-    let resolvedName = name;
-    if (!resolvedEmail && this.email) {
-      try {
-        const user = await this.prisma.user.findUnique({
-          where: { phone },
-          select: { email: true, name: true },
-        });
-        resolvedEmail = user?.email ?? undefined;
-        resolvedName = resolvedName ?? user?.name ?? undefined;
-      } catch (_) {}
+    if (managedAccounts()) throw new BadRequestException('Les comptes et réinitialisations sont gérés par votre administration.');
+    if (!/^[0-9+]{8,20}$/.test(phone ?? '') || !['register', 'login', 'reset'].includes(purpose)) {
+      throw new BadRequestException('Demande OTP invalide');
     }
+    // SMS proves ownership of the supplied phone. Caller-provided email/name
+    // cannot change the delivery destination for any purpose.
+    if (purpose !== 'register') {
+      const user = await this.prisma.user.findUnique({
+        where: { phone }, select: { id: true },
+      });
+      if (!user) {
+        return { sent: false, via: 'none', phone };
+      }
+    }
+    const code = String(randomInt(100000, 1000000));
+    const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+    const accountKey = `otp:${purpose}:${phone}`;
+    await financialTransaction(this.prisma, async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${accountKey}, 0))`;
+      const recent = await tx.$queryRaw<{ count: number }[]>`
+        SELECT COUNT(*)::int AS "count" FROM "OtpCode"
+        WHERE "phone" = ${phone} AND "purpose" = ${purpose}
+          AND "createdAt" > NOW() - INTERVAL '10 minutes'
+      `;
+      if ((recent[0]?.count ?? 0) >= 3) throw new HttpException('Trop de demandes de code. Réessayez dans dix minutes.', 429);
+      await tx.$executeRaw`
+        UPDATE "OtpCode" SET "used" = true
+        WHERE "phone" = ${phone} AND "purpose" = ${purpose} AND "used" = false
+      `;
+      await tx.$executeRaw`
+        INSERT INTO "OtpCode" ("id", "phone", "email", "code", "purpose", "expiresAt")
+        VALUES (gen_random_uuid()::text, ${phone}, NULL, ${code}, ${purpose}, ${expiresAt})
+      `;
+    });
 
     let smsSent = false;
-    let emailSent = false;
-
-    // Envoi SMS + email en parallèle (pas de fallback séquentiel — les deux canaux tentés)
-    const [smsResult, emailResult] = await Promise.allSettled([
-      this.sms.send(phone, `Votre code MBONGO: ${code}. Valable 5 min. Ne le partagez jamais.`),
-      resolvedEmail && this.email
-        ? this.email.sendOtp(resolvedEmail, resolvedName ?? 'Client', code)
-        : Promise.reject(new Error('no email')),
-    ]);
-
-    if (smsResult.status === 'fulfilled') {
+    try {
+      await this.sms.send(phone, `Votre code MBONGO: ${code}. Valable 10 min. Ne le partagez jamais.`);
       smsSent = true;
-    } else {
-      const reason = (smsResult.reason as Error)?.message ?? 'inconnu';
-      this.logger.warn(`[OTP-SMS-FAIL] phone=${phone} purpose=${purpose} reason=${reason}`);
-      // Toujours visible dans les logs Vercel pour récupération manuelle
-      this.logger.warn(`[OTP-CODE-FALLBACK] phone=${phone} code=${code} purpose=${purpose} expires=${expiresAt.toISOString()}`);
+    } catch (_) {
+      this.logger.warn('Échec de livraison OTP par SMS');
     }
 
-    if (emailResult.status === 'fulfilled') {
-      emailSent = true;
-    } else if (resolvedEmail) {
-      this.logger.warn(`Email OTP échoué: ${(emailResult.reason as Error)?.message}`);
-    }
-
-    const isTest = process.env.OTP_TEST_MODE === 'true';
+    const isTest = process.env.OTP_TEST_MODE === 'true' && !isProductionLike();
 
     return {
-      sent: smsSent || emailSent,
-      via: smsSent && emailSent ? 'sms+email' : smsSent ? 'sms' : emailSent ? 'email' : 'none',
+      sent: smsSent,
+      via: smsSent ? 'sms' : 'none',
       phone,
       ...(isTest && { code, note: 'TEST MODE — code visible en clair' }),
     };
@@ -88,28 +80,11 @@ export class OtpService {
     phone: string,
     code: string,
     purpose: 'register' | 'login' | 'reset' = 'register',
+    _email?: string,
   ) {
-    const result = await this.prisma.$queryRaw<{ id: string; expiresAt: Date }[]>`
-      SELECT "id", "expiresAt" FROM "OtpCode"
-      WHERE "phone" = ${phone}
-        AND "code" = ${code}
-        AND "purpose" = ${purpose}
-        AND "used" = false
-      ORDER BY "createdAt" DESC
-      LIMIT 1
-    `;
-
-    if (!result.length) return { valid: false, reason: 'Code invalide ou expiré' };
-
-    const otp = result[0];
-    if (new Date() > new Date(otp.expiresAt)) {
-      return { valid: false, reason: 'Code expiré' };
-    }
-
-    await this.prisma.$executeRaw`
-      UPDATE "OtpCode" SET "used" = true WHERE "id" = ${otp.id}
-    `;
-
-    return { valid: true };
+    // Preview only. Login/reset consume the code at the authorized operation;
+    // consuming here broke the mobile verify -> reset journey.
+    const result = await consumeOtp(this.prisma, phone, code, purpose, false);
+    return result ? { valid: true } : { valid: false, reason: 'Code invalide ou expiré' };
   }
 }

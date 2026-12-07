@@ -1,7 +1,7 @@
 import { IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
 export class CreditWalletDto {
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(1)
   amount!: number;
 
@@ -13,4 +13,9 @@ export class CreditWalletDto {
   @IsString()
   @MaxLength(240)
   reason!: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  idempotencyKey?: string;
 }

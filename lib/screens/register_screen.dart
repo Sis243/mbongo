@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:camera/camera.dart' as camera;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
@@ -19,6 +19,8 @@ import '../services/api_service.dart';
 import '../services/auth_service.dart';
 import '../services/profile_persistence_service.dart';
 import '../widgets/common/mbongo_money_particles.dart';
+import '../widgets/auth/registration_otp_dialog.dart';
+import '../widgets/auth/kyc_camera_viewport.dart';
 import '../widgets/common/mbongo_sub_app_bar.dart';
 
 class RegisterScreen extends ConsumerStatefulWidget {
@@ -68,7 +70,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   bool get _identityFieldsReady =>
       nameCtrl.text.trim().isNotEmpty &&
       phoneCtrl.text.trim().isNotEmpty &&
+      (widget.resumeKyc || emailCtrl.text.trim().isEmpty || _emailValid) &&
       (widget.resumeKyc || pinCtrl.text.trim().length >= 4);
+
+  bool get _emailValid => RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$')
+      .hasMatch(emailCtrl.text.trim());
 
   bool get _documentFieldsReady =>
       documentNumberCtrl.text.trim().isNotEmpty;
@@ -114,6 +120,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
       case 0:
         if (nameCtrl.text.trim().isEmpty) return 'Entrez votre nom complet.';
         if (phoneCtrl.text.trim().isEmpty) return 'Entrez votre numéro de téléphone.';
+        if (emailCtrl.text.trim().isNotEmpty && !_emailValid) return 'Entrez une adresse email valide ou laissez ce champ vide.';
         return 'Le code PIN doit contenir au moins 4 chiffres.';
       case 1:
         return 'Entrez le numéro de votre document.';
@@ -137,6 +144,11 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     // Auto-fill sheetName si pas encore rempli (champ caché dans le nouveau design)
     if (sheetNameCtrl.text.isEmpty) sheetNameCtrl.text = name;
     final sheetName = sheetNameCtrl.text.trim();
+
+    if (!widget.resumeKyc && email != null && !_emailValid) {
+      _toast('Entrez une adresse email valide ou laissez ce champ vide.');
+      return;
+    }
 
     if (!_acceptCgu) {
       _toast('Veuillez accepter les Conditions Générales d\'Utilisation pour continuer.');
@@ -175,8 +187,16 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
 
     if (!widget.resumeKyc) {
       try {
+        await ApiService.requestOtp(phone, purpose: 'register', email: email, name: name);
+        if (!mounted) return;
+        final otpCode = await showRegistrationOtpDialog(context, phone);
+        if (!mounted) return;
+        if (otpCode == null) {
+          setState(() => loading = false);
+          return;
+        }
         await ref.read(authProvider.notifier).register(
-              name: name, phone: phone, pin: pin, email: email, referralCode: referralCode,
+              name: name, phone: phone, pin: pin, otpCode: otpCode, email: email, referralCode: referralCode,
             );
       } catch (e) {
         if (!mounted) return;
@@ -188,7 +208,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         }
         return;
       }
-      await ProfilePersistenceService.savePhoneVerified(false);
+      await ProfilePersistenceService.savePhoneVerified(true);
       await ProfilePersistenceService.savePinConfigured(true);
       await ProfilePersistenceService.savePhotoVerified(false);
       await ProfilePersistenceService.savePremiumEligible(false);
@@ -377,7 +397,6 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
   Future<_KycRejection?> _validateKycImage(String path, {required bool isSelfie}) async {
     try {
       final bytes = await File(path).readAsBytes();
-      final size = bytes.lengthInBytes;
 
       // Décoder l'image pour avoir dimensions + pixels
       final codec = await ui.instantiateImageCodec(Uint8List.fromList(bytes));
@@ -394,17 +413,6 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
           detail: 'Résolution détectée : $w×$h px.\n'
               'Rapprochez-vous du document (à moins de 40 cm) pour '
               'obtenir une résolution suffisante. Le texte doit être parfaitement lisible.',
-        );
-      }
-
-      // 2. Fichier trop léger (image toute noire ou quasi vide)
-      if (size < 20000) {
-        return _KycRejection(
-          code: 'too_dark_or_empty',
-          title: 'Photo trop sombre ou vide',
-          detail: isSelfie
-              ? 'Le selfie est presque entièrement noir.\nAllumez une lumière face à vous et réessayez.'
-              : 'Le document est invisible sur la photo.\nPoser la pièce sur une surface blanche bien éclairée.',
         );
       }
 
@@ -434,7 +442,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
                   'Évitez les contre-jours.',
             );
           }
-          if (avg > 230) {
+          if (isSelfie && avg > 245) {
             return _KycRejection(
               code: 'overexposed',
               title: 'Photo surexposée',
@@ -506,8 +514,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
     required String title,
   }) async {
     if (!mounted) return null;
-    return Navigator.push<XFile>(
-      context,
+    return Navigator.of(context, rootNavigator: true).push<XFile>(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => _KycCameraCaptureScreen(lensDirection: lensDirection, title: title),
@@ -1007,13 +1014,16 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
               if (kycSelfie != null) ...[
                 Stack(
                   children: [
-                    ClipRRect(
+                    GestureDetector(
+                      onTap: () => _showKycPhoto(kycSelfie!, 'Selfie KYC'),
+                      child: ClipRRect(
                       borderRadius: BorderRadius.circular(12),
                       child: Image.file(
                         File(kycSelfie!.path),
                         height: 200,
                         width: double.infinity,
                         fit: BoxFit.cover,
+                      ),
                       ),
                     ),
                     Positioned(
@@ -1495,14 +1505,7 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
             isPdf
                 ? _pdfPreview(file.path)
                 : GestureDetector(
-                    onTap: () => Navigator.push(context, MaterialPageRoute(
-                      builder: (_) => Scaffold(
-                        backgroundColor: Colors.black,
-                        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: const Text('Aperçu document')),
-                        body: InteractiveViewer(minScale: 0.5, maxScale: 5.0,
-                          child: Center(child: Image.file(File(file.path), fit: BoxFit.contain))),
-                      ),
-                    )),
+                    onTap: () => _showKycPhoto(file, title),
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(10),
                       child: Stack(children: [
@@ -1526,6 +1529,20 @@ class _RegisterScreenState extends ConsumerState<RegisterScreen> {
         ],
       ),
     );
+  }
+
+  void _showKycPhoto(XFile file, String title) {
+    Navigator.of(context, rootNavigator: true).push(MaterialPageRoute<void>(
+      fullscreenDialog: true,
+      builder: (_) => Scaffold(
+        backgroundColor: Colors.black,
+        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: Text(title)),
+        body: SizedBox.expand(
+          child: InteractiveViewer(minScale: 1, maxScale: 5,
+            child: Image.file(File(file.path), fit: BoxFit.contain)),
+        ),
+      ),
+    ));
   }
 
   Widget _pdfPreview(String path) {
@@ -1581,7 +1598,7 @@ class _KycCameraCaptureScreenState extends State<_KycCameraCaptureScreen> {
         (item) => item.lensDirection == widget.lensDirection,
         orElse: () => cameras.first,
       );
-      final controller = camera.CameraController(selected, camera.ResolutionPreset.medium, enableAudio: false);
+      final controller = camera.CameraController(selected, camera.ResolutionPreset.high, enableAudio: false);
       _controller = controller;
       await controller.initialize();
       if (!mounted) return;
@@ -1609,6 +1626,9 @@ class _KycCameraCaptureScreenState extends State<_KycCameraCaptureScreen> {
     } catch (_) {
       if (!mounted) return;
       setState(() => _capturing = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Photo impossible. Réessayez.')),
+      );
     }
   }
 
@@ -1639,37 +1659,29 @@ class _KycCameraCaptureScreenState extends State<_KycCameraCaptureScreen> {
             return const Center(child: CircularProgressIndicator(color: Colors.white));
           }
           return Stack(
+            fit: StackFit.expand,
             alignment: Alignment.bottomCenter,
             children: [
-              // Plein écran : scale cover en contournant l'AspectRatio interne de CameraPreview
               Positioned.fill(
-                child: Builder(builder: (context) {
-                  final size = MediaQuery.of(context).size;
-                  // previewSize est en orientation paysage (capteur natif) — on inverse pour portrait
-                  final double pw = ctrl.value.previewSize?.height ?? size.width;
-                  final double ph = ctrl.value.previewSize?.width ?? size.height;
-                  final double scaleX = size.width / pw;
-                  final double scaleY = size.height / ph;
-                  final double scale = scaleX > scaleY ? scaleX : scaleY;
-                  return ClipRect(
-                    child: OverflowBox(
-                      alignment: Alignment.center,
-                      minWidth: 0, maxWidth: double.infinity,
-                      minHeight: 0, maxHeight: double.infinity,
-                      child: Transform.scale(
-                        scale: scale,
-                        child: SizedBox(
-                          width: pw,
-                          height: ph,
-                          child: camera.CameraPreview(ctrl),
-                        ),
-                      ),
-                    ),
-                  );
-                }),
+                child: ValueListenableBuilder<camera.CameraValue>(
+                  valueListenable: ctrl,
+                  builder: (context, value, _) {
+                    final orientation = value.previewPauseOrientation ??
+                        value.lockedCaptureOrientation ?? value.deviceOrientation;
+                    final landscape = orientation == DeviceOrientation.landscapeLeft ||
+                        orientation == DeviceOrientation.landscapeRight;
+                    return KycCameraViewport(
+                      aspectRatio: landscape ? value.aspectRatio : 1 / value.aspectRatio,
+                      child: camera.CameraPreview(ctrl),
+                    );
+                  },
+                ),
               ),
-              Padding(
-                padding: const EdgeInsets.only(bottom: 36),
+              Positioned(
+                left: 0, right: 0, bottom: 0,
+                child: SafeArea(
+                  minimum: const EdgeInsets.only(bottom: 24),
+                  child: Center(
                 child: GestureDetector(
                   onTap: _capture,
                   child: Container(
@@ -1683,6 +1695,8 @@ class _KycCameraCaptureScreenState extends State<_KycCameraCaptureScreen> {
                         ? const Padding(padding: EdgeInsets.all(20), child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.black))
                         : const Icon(Icons.camera_alt_rounded, color: Colors.black, size: 30),
                   ),
+                ),
+                ),
                 ),
               ),
             ],

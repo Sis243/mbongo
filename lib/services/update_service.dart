@@ -1,162 +1,203 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/theme/app_colors.dart';
-import '../services/api_service.dart';
+import 'api_service.dart';
+
+typedef UpdateCheck = Future<UpdateInfo> Function();
+typedef UpdateLauncher = Future<bool> Function(Uri);
+
+final appUpdateCheckProvider = Provider<UpdateCheck>(
+  (ref) => UpdateService.checkForUpdate,
+);
+final appUpdateLauncherProvider = Provider<UpdateLauncher>(
+  (ref) => (uri) => launchUrl(uri, mode: LaunchMode.externalApplication),
+);
 
 class UpdateInfo {
   final bool hasUpdate;
   final bool forceUpdate;
   final String latestVersion;
+  final int? buildNumber;
   final String? downloadUrl;
   final String message;
 
-  const UpdateInfo({
-    required this.hasUpdate,
-    required this.forceUpdate,
-    required this.latestVersion,
-    this.downloadUrl,
-    required this.message,
-  });
+  const UpdateInfo(
+      {required this.hasUpdate,
+      required this.forceUpdate,
+      required this.latestVersion,
+      this.buildNumber,
+      this.downloadUrl,
+      this.message = 'Une nouvelle version de MBONGO est disponible.'});
+
+  String get promptKey => '$latestVersion+$buildNumber:$forceUpdate';
+
+  Uri? get downloadUri {
+    final uri = Uri.tryParse(downloadUrl ?? '');
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        uri.host != 'mbongo-landing.vercel.app' ||
+        uri.userInfo.isNotEmpty ||
+        uri.port != 443 ||
+        uri.hasFragment ||
+        uri.path != '/downloads/mbongo-$latestVersion.apk') {
+      return null;
+    }
+    return uri;
+  }
+
+  factory UpdateInfo.fromResponse(
+    Map<String, dynamic> response, {
+    required String currentVersion,
+    required String currentBuild,
+  }) {
+    final latest = response['latestVersion']?.toString() ?? '';
+    final pattern = RegExp(r'^\d+\.\d+\.\d+$');
+    final valid = pattern.hasMatch(latest) && pattern.hasMatch(currentVersion);
+    var comparison = 0;
+    if (valid) {
+      final offered = latest.split('.').map(int.parse).toList();
+      final installed = currentVersion.split('.').map(int.parse).toList();
+      for (var i = 0; i < 3; i++) {
+        comparison = offered[i].compareTo(installed[i]);
+        if (comparison != 0) break;
+      }
+    }
+    final rawBuild = int.tryParse('${response['buildNumber']}');
+    final build = rawBuild != null && rawBuild > 0 ? rawBuild : null;
+    final installedBuild = int.tryParse(currentBuild);
+    final newer = valid &&
+        (comparison > 0 ||
+            (comparison == 0 &&
+                build != null &&
+                installedBuild != null &&
+                build > installedBuild));
+    final candidate = UpdateInfo(
+        hasUpdate: newer,
+        forceUpdate: response['forceUpdate'] == true,
+        latestVersion: latest,
+        buildNumber: build,
+        downloadUrl: response['downloadUrl']?.toString(),
+        message: response['message']?.toString().trim().isNotEmpty == true
+            ? response['message'].toString().trim()
+            : 'Une nouvelle version de MBONGO est disponible.');
+    return UpdateInfo(
+        hasUpdate: newer && candidate.downloadUri != null,
+        forceUpdate: candidate.forceUpdate,
+        latestVersion: latest,
+        buildNumber: build,
+        downloadUrl: candidate.downloadUrl,
+        message: candidate.message);
+  }
 }
 
 class UpdateService {
   static Future<UpdateInfo> checkForUpdate() async {
-    final info = await PackageInfo.fromPlatform();
-    final current = info.version; // e.g. "3.0.0"
-
-    final resp = await ApiService.getAppVersion();
-    final latest = resp['latestVersion']?.toString() ?? current;
-    final force = resp['forceUpdate'] == true;
-    final url = resp['downloadUrl']?.toString();
-    final msg = resp['message']?.toString() ??
-        'Une nouvelle version est disponible.';
-
-    return UpdateInfo(
-      hasUpdate: _isNewer(latest, current),
-      forceUpdate: force,
-      latestVersion: latest,
-      downloadUrl: url,
-      message: msg,
-    );
+    final installed = await PackageInfo.fromPlatform();
+    final response =
+        await ApiService.getAppVersion().timeout(const Duration(seconds: 8));
+    return UpdateInfo.fromResponse(response,
+        currentVersion: installed.version, currentBuild: installed.buildNumber);
   }
 
-  static bool _isNewer(String latest, String current) {
-    final l = latest.split('.').map(int.tryParse).toList();
-    final c = current.split('.').map(int.tryParse).toList();
-    for (var i = 0; i < 3; i++) {
-      final lv = i < l.length ? (l[i] ?? 0) : 0;
-      final cv = i < c.length ? (c[i] ?? 0) : 0;
-      if (lv > cv) return true;
-      if (lv < cv) return false;
-    }
-    return false;
-  }
-
-  static void showUpdateDialog(BuildContext context, UpdateInfo info) {
-    showDialog<void>(
-      context: context,
-      barrierDismissible: !info.forceUpdate,
-      builder: (_) => _UpdateDialog(info: info),
-    );
+  static Future<void> showUpdateDialog(BuildContext context, UpdateInfo info,
+      {required UpdateLauncher launch}) async {
+    await showDialog<void>(
+        context: context,
+        barrierDismissible: !info.forceUpdate,
+        builder: (_) => _UpdateDialog(info: info, launch: launch));
   }
 }
 
-class _UpdateDialog extends StatelessWidget {
+class _UpdateDialog extends StatefulWidget {
   final UpdateInfo info;
-  const _UpdateDialog({required this.info});
+  final UpdateLauncher launch;
+  const _UpdateDialog({required this.info, required this.launch});
+  @override
+  State<_UpdateDialog> createState() => _UpdateDialogState();
+}
+
+class _UpdateDialogState extends State<_UpdateDialog> {
+  bool _opening = false;
+  String? _error;
+
+  Future<void> _download() async {
+    if (_opening) return;
+    setState(() {
+      _opening = true;
+      _error = null;
+    });
+    var opened = false;
+    try {
+      final uri = widget.info.downloadUri;
+      if (uri != null) opened = await widget.launch(uri);
+    } catch (_) {
+      // Keep the dialog available for a retry if no browser can open the link.
+    }
+    if (!mounted) return;
+    setState(() {
+      _opening = false;
+      if (!opened) _error = 'Impossible d’ouvrir le téléchargement. Réessayez.';
+    });
+    if (opened && !widget.info.forceUpdate) Navigator.of(context).pop();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final info = widget.info;
     return PopScope(
-      canPop: !info.forceUpdate,
-      child: AlertDialog(
-        backgroundColor: const Color(0xFF0D1B2A),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
-        contentPadding: const EdgeInsets.all(0),
-        content: Container(
-          padding: const EdgeInsets.all(24),
-          decoration: BoxDecoration(
-            gradient: const LinearGradient(
-              colors: [Color(0xFF0D1B2A), Color(0xFF162840)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(22),
-            border: Border.all(color: AppColors.primary.withValues(alpha: 0.35)),
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 60,
-                height: 60,
-                decoration: BoxDecoration(
-                  color: AppColors.primary.withValues(alpha: 0.15),
-                  shape: BoxShape.circle,
-                ),
-                child: const Icon(Icons.system_update_rounded, color: AppColors.primary, size: 30),
-              ),
-              const SizedBox(height: 16),
-              const Text(
-                'Mise à jour disponible',
-                style: TextStyle(color: AppColors.text, fontSize: 18, fontWeight: FontWeight.w900),
+        canPop: !info.forceUpdate,
+        child: AlertDialog(
+          backgroundColor: const Color(0xFF0D1B2A),
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+          title: const Text('Mise à jour disponible',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                  color: AppColors.text, fontWeight: FontWeight.w800)),
+          content: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+            const Icon(Icons.system_update_rounded,
+                color: AppColors.primary, size: 44),
+            const SizedBox(height: 12),
+            Text('Version ${info.latestVersion}',
+                style: const TextStyle(
+                    color: AppColors.green, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 12),
+            Text(info.message,
                 textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                decoration: BoxDecoration(
-                  color: AppColors.green.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Version ${info.latestVersion}',
-                  style: const TextStyle(color: AppColors.green, fontSize: 13, fontWeight: FontWeight.w800),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Text(
-                info.message,
-                style: const TextStyle(color: AppColors.textSoft, fontSize: 13, height: 1.5),
+                style: const TextStyle(color: AppColors.text)),
+            const SizedBox(height: 12),
+            const Text(
+                'Téléchargez la nouvelle version, puis ouvrez le fichier et confirmez la mise à jour sur votre téléphone.',
                 textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: ElevatedButton.icon(
-                  onPressed: () async {
-                    final url = info.downloadUrl;
-                    if (url != null && url.isNotEmpty) {
-                      final uri = Uri.tryParse(url);
-                      if (uri != null && await canLaunchUrl(uri)) {
-                        await launchUrl(uri, mode: LaunchMode.externalApplication);
-                      }
-                    }
-                    if (context.mounted) Navigator.of(context).pop();
-                  },
-                  icon: const Icon(Icons.download_rounded),
-                  label: const Text('Mettre à jour'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppColors.primary,
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  ),
-                ),
-              ),
-              if (!info.forceUpdate) ...[
-                const SizedBox(height: 10),
-                TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('Plus tard', style: TextStyle(color: AppColors.textSoft)),
-                ),
-              ],
+                style: TextStyle(color: AppColors.textSoft, fontSize: 13)),
+            if (_error != null) ...[
+              const SizedBox(height: 12),
+              Text(_error!,
+                  semanticsLabel: _error,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(color: Colors.orangeAccent)),
             ],
-          ),
-        ),
-      ),
-    );
+          ])),
+          actionsAlignment: MainAxisAlignment.center,
+          actions: [
+            if (!info.forceUpdate)
+              TextButton(
+                  onPressed:
+                      _opening ? null : () => Navigator.of(context).pop(),
+                  child: const Text('Plus tard',
+                      style: TextStyle(color: AppColors.textSoft))),
+            ElevatedButton.icon(
+                onPressed: _opening ? null : _download,
+                icon: const Icon(Icons.download_rounded),
+                label: Text(_opening ? 'Ouverture…' : 'Mettre à jour'),
+                style: ElevatedButton.styleFrom(
+                    backgroundColor: AppColors.primary,
+                    foregroundColor: Colors.white)),
+          ],
+        ));
   }
 }

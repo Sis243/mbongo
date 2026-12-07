@@ -4,20 +4,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/api/dio_client.dart';
+import '../../features/auth/presentation/auth_notifier.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../widgets/common/mbongo_money_particles.dart';
 import 'agent_cashin_screen.dart';
-import 'agent_redeem_code_screen.dart';
+import '../../widgets/business/business_wallet_card.dart';
 
-final agentProfileProvider = FutureProvider<Map<String, dynamic>>((ref) async {
+final agentProfileProvider =
+    FutureProvider.autoDispose<Map<String, dynamic>>((ref) async {
+  final userId =
+      ref.watch(authProvider.select((state) => state.valueOrNull?.id));
+  if (userId == null) return {};
   final client = ref.read(dioClientProvider);
-  try {
-    final resp = await client.get('/transactions/agent/profit-log');
-    return Map<String, dynamic>.from(resp as Map);
-  } catch (_) {
-    return {};
-  }
+  final resp = await client.get('/transactions/agent/profit-log');
+  return Map<String, dynamic>.from(resp);
 });
 
 class AgentDashboardScreen extends ConsumerWidget {
@@ -32,7 +33,11 @@ class AgentDashboardScreen extends ConsumerWidget {
       backgroundColor: Colors.transparent,
       body: RefreshIndicator(
         color: AppColors.orange,
-        onRefresh: () => ref.refresh(agentProfileProvider.future),
+        onRefresh: () async {
+          ref.invalidate(businessWalletProvider);
+          ref.invalidate(agentProfileProvider);
+          await ref.read(agentProfileProvider.future);
+        },
         child: CustomScrollView(
           slivers: [
             SliverToBoxAdapter(
@@ -62,7 +67,8 @@ class AgentDashboardScreen extends ConsumerWidget {
                       children: [
                         const Row(
                           children: [
-                            Icon(Icons.support_agent_rounded, color: AppColors.cyan, size: 22),
+                            Icon(Icons.support_agent_rounded,
+                                color: AppColors.cyan, size: 22),
                             SizedBox(width: 8),
                             Text(
                               'Interface Agent',
@@ -98,7 +104,14 @@ class AgentDashboardScreen extends ConsumerWidget {
                         statsAsync.when(
                           data: (agent) => _CommissionBanner(agent: agent),
                           loading: () => const _StatsShimmer(),
-                          error: (_, __) => const _StatsShimmer(),
+                          error: (_, __) => Column(children: [
+                            const Text('Données agent indisponibles.',
+                                semanticsLabel: 'Données agent indisponibles'),
+                            TextButton(
+                                onPressed: () =>
+                                    ref.invalidate(agentProfileProvider),
+                                child: const Text('Réessayer')),
+                          ]),
                         ),
                       ],
                     ),
@@ -110,30 +123,36 @@ class AgentDashboardScreen extends ConsumerWidget {
               padding: const EdgeInsets.all(16),
               sliver: SliverList(
                 delegate: SliverChildListDelegate([
-                  const SizedBox(height: 8),
+                  Text('Opérations au guichet',
+                      style: Theme.of(context)
+                          .textTheme
+                          .titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w800)),
+                  const SizedBox(height: 12),
                   _ActionCard(
                     icon: Icons.arrow_downward_rounded,
                     color: AppColors.green,
-                    title: 'Cash-In',
+                    title: 'Effectuer un dépôt',
                     subtitle: 'Déposer de l\'argent sur le compte d\'un client',
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AgentCashInScreen())),
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const AgentCashInScreen())),
                   ),
                   const SizedBox(height: 12),
                   _ActionCard(
                     icon: Icons.arrow_upward_rounded,
                     color: AppColors.orange,
-                    title: 'Cash-Out',
-                    subtitle: 'Retirer de l\'argent du compte d\'un client',
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AgentCashOutScreen())),
+                    title: 'Remettre des espèces',
+                    subtitle:
+                        'Vérifier le code du client et confirmer le retrait',
+                    onTap: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const AgentCashOutScreen())),
                   ),
-                  const SizedBox(height: 12),
-                  _ActionCard(
-                    icon: Icons.qr_code_rounded,
-                    color: const Color(0xFF7C4DFF),
-                    title: 'Code de retrait',
-                    subtitle: 'Valider le code à 6 chiffres d\'un client',
-                    onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AgentRedeemCodeScreen())),
-                  ),
+                  const SizedBox(height: 18),
+                  const BusinessWalletCard(agent: true),
                   const SizedBox(height: 18),
                   statsAsync.when(
                     data: (agent) => _CommissionChart(agent: agent),
@@ -169,12 +188,15 @@ class _CommissionBannerState extends State<_CommissionBanner> {
 
   @override
   Widget build(BuildContext context) {
-    final fmt = NumberFormat('#,##0', 'fr_FR');
-    final balance = (widget.agent['commissionBalance'] as num?)?.toDouble() ?? 0;
-    final balanceUSD = (widget.agent['commissionBalanceUSD'] as num?)?.toDouble();
+    final fmt = NumberFormat('#,##0.00', 'fr_FR');
+    final balance =
+        (widget.agent['commissionBalance'] as num?)?.toDouble() ?? 0;
+    final balanceUSD =
+        (widget.agent['commissionBalanceUSD'] as num?)?.toDouble();
     final code = widget.agent['agentCode']?.toString() ?? '';
     final cashIn = (widget.agent['dailyCashInLimit'] as num?)?.toDouble() ?? 0;
-    final cashOut = (widget.agent['dailyCashOutLimit'] as num?)?.toDouble() ?? 0;
+    final cashOut =
+        (widget.agent['dailyCashOutLimit'] as num?)?.toDouble() ?? 0;
 
     return Column(
       children: [
@@ -187,22 +209,31 @@ class _CommissionBannerState extends State<_CommissionBanner> {
           ),
           child: Row(
             children: [
-              const Icon(Icons.account_balance_wallet_rounded, color: AppColors.orange, size: 20),
+              const Icon(Icons.account_balance_wallet_rounded,
+                  color: AppColors.orange, size: 20),
               const SizedBox(width: 10),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text('Commissions disponibles',
-                        style: TextStyle(color: AppColors.textSoft, fontSize: 11, fontWeight: FontWeight.w700)),
+                        style: TextStyle(
+                            color: AppColors.textSoft,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700)),
                     _hidden
                         ? const Text('••••••',
-                            style: TextStyle(color: AppColors.orange, fontSize: 20, fontWeight: FontWeight.w900))
+                            style: TextStyle(
+                                color: AppColors.orange,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900))
                         : Text('${fmt.format(balance)} CDF',
                             style: const TextStyle(
-                                color: AppColors.orange, fontSize: 20, fontWeight: FontWeight.w900)),
+                                color: AppColors.orange,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w900)),
                     if (balanceUSD != null && !_hidden)
-                      Text('≈ \$${balanceUSD.toStringAsFixed(2)} USD',
+                      Text('Commissions USD : ${balanceUSD.toStringAsFixed(2)}',
                           style: TextStyle(
                               color: AppColors.orange.withValues(alpha: 0.7),
                               fontSize: 12,
@@ -213,9 +244,12 @@ class _CommissionBannerState extends State<_CommissionBanner> {
               GestureDetector(
                 onTap: () => setState(() => _hidden = !_hidden),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                   child: Icon(
-                    _hidden ? Icons.visibility_off_rounded : Icons.visibility_rounded,
+                    _hidden
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_rounded,
                     color: AppColors.orange.withValues(alpha: 0.7),
                     size: 20,
                   ),
@@ -224,14 +258,17 @@ class _CommissionBannerState extends State<_CommissionBanner> {
               if (code.isNotEmpty) ...[
                 const SizedBox(width: 6),
                 Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                   decoration: BoxDecoration(
                     color: AppColors.orange.withValues(alpha: 0.2),
                     borderRadius: BorderRadius.circular(20),
                   ),
                   child: Text(code,
                       style: const TextStyle(
-                          color: AppColors.orange, fontSize: 11, fontWeight: FontWeight.w900)),
+                          color: AppColors.orange,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900)),
                 ),
               ],
             ],
@@ -240,9 +277,15 @@ class _CommissionBannerState extends State<_CommissionBanner> {
         const SizedBox(height: 10),
         Row(
           children: [
-            _LimitChip(label: 'Limite Cash-In', value: '${fmt.format(cashIn)} CDF', color: AppColors.green),
+            _LimitChip(
+                label: 'Limite Cash-In',
+                value: '${fmt.format(cashIn)} CDF',
+                color: AppColors.green),
             const SizedBox(width: 10),
-            _LimitChip(label: 'Limite Cash-Out', value: '${fmt.format(cashOut)} CDF', color: AppColors.orange),
+            _LimitChip(
+                label: 'Limite Cash-Out',
+                value: '${fmt.format(cashOut)} CDF',
+                color: AppColors.orange),
           ],
         ),
       ],
@@ -254,7 +297,8 @@ class _LimitChip extends StatelessWidget {
   final String label;
   final String value;
   final Color color;
-  const _LimitChip({required this.label, required this.value, required this.color});
+  const _LimitChip(
+      {required this.label, required this.value, required this.color});
 
   @override
   Widget build(BuildContext context) {
@@ -269,10 +313,15 @@ class _LimitChip extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(label, style: TextStyle(color: color, fontSize: 10, fontWeight: FontWeight.w700)),
+            Text(label,
+                style: TextStyle(
+                    color: color, fontSize: 10, fontWeight: FontWeight.w700)),
             const SizedBox(height: 4),
             Text(value,
-                style: const TextStyle(color: AppColors.text, fontSize: 12, fontWeight: FontWeight.w900)),
+                style: const TextStyle(
+                    color: AppColors.text,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w900)),
           ],
         ),
       ),
@@ -287,7 +336,8 @@ class _CommissionChart extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = MbongoThemeController.current;
-    final txns = (agent['transactions'] as List?)?.cast<Map<String, dynamic>>() ?? [];
+    final txns =
+        (agent['transactions'] as List?)?.cast<Map<String, dynamic>>() ?? [];
 
     if (txns.isEmpty) return const SizedBox();
 
@@ -302,7 +352,8 @@ class _CommissionChart extends StatelessWidget {
       byDay[key] = (byDay[key] ?? 0) + commission;
     }
 
-    final keys = byDay.keys.toList().reversed.take(7).toList().reversed.toList();
+    final keys =
+        byDay.keys.toList().reversed.take(7).toList().reversed.toList();
     final values = keys.map((k) => byDay[k] ?? 0).toList();
     final maxVal = values.fold<double>(0, (a, b) => a > b ? a : b);
 
@@ -322,7 +373,9 @@ class _CommissionChart extends StatelessWidget {
               SizedBox(width: 8),
               Text('Commissions par jour',
                   style: TextStyle(
-                      color: AppColors.darkText, fontSize: 15, fontWeight: FontWeight.w900)),
+                      color: AppColors.darkText,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w900)),
             ],
           ),
           const SizedBox(height: 18),
@@ -345,15 +398,20 @@ class _CommissionChart extends StatelessWidget {
                       ),
                       borderData: FlBorderData(show: false),
                       titlesData: FlTitlesData(
-                        leftTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                        rightTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
-                        topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
+                        leftTitles: const AxisTitles(
+                            sideTitles: SideTitles(showTitles: false)),
+                        rightTitles: const AxisTitles(
+                            sideTitles: SideTitles(showTitles: false)),
+                        topTitles: const AxisTitles(
+                            sideTitles: SideTitles(showTitles: false)),
                         bottomTitles: AxisTitles(
                           sideTitles: SideTitles(
                             showTitles: true,
                             getTitlesWidget: (value, _) {
                               final i = value.toInt();
-                              if (i < 0 || i >= keys.length) return const SizedBox();
+                              if (i < 0 || i >= keys.length) {
+                                return const SizedBox();
+                              }
                               return Padding(
                                 padding: const EdgeInsets.only(top: 4),
                                 child: Text(keys[i],
@@ -415,12 +473,16 @@ class _AgentInfoCard extends StatelessWidget {
               Icon(Icons.badge_rounded, color: AppColors.cyan, size: 18),
               SizedBox(width: 8),
               Text('Informations agent',
-                  style: TextStyle(color: AppColors.text, fontSize: 14, fontWeight: FontWeight.w800)),
+                  style: TextStyle(
+                      color: AppColors.text,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800)),
             ],
           ),
           const SizedBox(height: 12),
           _InfoRow(label: 'Nom', value: agent['agentName']?.toString() ?? '—'),
-          _InfoRow(label: 'Téléphone', value: agent['phone']?.toString() ?? '—'),
+          _InfoRow(
+              label: 'Téléphone', value: agent['phone']?.toString() ?? '—'),
           _InfoRow(label: 'Zone', value: agent['zone']?.toString() ?? '—'),
           _InfoRow(label: 'Code', value: agent['agentCode']?.toString() ?? '—'),
           _InfoRow(
@@ -446,12 +508,15 @@ class _InfoRow extends StatelessWidget {
           Expanded(
               flex: 2,
               child: Text(label,
-                  style: const TextStyle(color: AppColors.textSoft, fontSize: 12))),
+                  style: const TextStyle(
+                      color: AppColors.textSoft, fontSize: 12))),
           Expanded(
               flex: 3,
               child: Text(value,
                   style: const TextStyle(
-                      color: AppColors.text, fontSize: 12, fontWeight: FontWeight.w700))),
+                      color: AppColors.text,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700))),
         ],
       ),
     );

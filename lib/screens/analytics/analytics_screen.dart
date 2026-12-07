@@ -40,7 +40,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   int? _touchedIndex;
 
   Future<void> _showBudgetSheet(BuildContext context, String category, double? current, {String? budgetId}) async {
-    final ctrl = TextEditingController(text: current != null ? current.toStringAsFixed(0) : '');
+    final ctrl = TextEditingController(text: current != null ? current.toStringAsFixed(2) : '');
     final client = ref.read(dioClientProvider);
 
     await showModalBottomSheet<void>(
@@ -150,7 +150,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   }
 
   Widget _buildContent(BuildContext context, Map<String, dynamic> data, MbongoThemePalette palette) {
-    final fmt = NumberFormat('#,##0', 'fr_FR');
+    final fmt = NumberFormat('#,##0.00', 'fr_FR');
     final totalSpent = (data['totalSpent'] as num?)?.toDouble() ?? 0;
     final categories = (data['categories'] as List?)?.cast<Map<String, dynamic>>() ?? [];
     final monthly = (data['monthly'] as List?)?.cast<Map<String, dynamic>>() ?? [];

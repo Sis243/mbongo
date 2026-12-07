@@ -20,7 +20,7 @@ export class FcmService {
   private initFirebase() {
     const raw = process.env.FIREBASE_SERVICE_ACCOUNT;
     if (!raw) {
-      this.logger.warn('FIREBASE_SERVICE_ACCOUNT not set — FCM will log only (test mode)');
+      this.logger.warn('FCM unavailable: Firebase credentials missing');
       return;
     }
     try {
@@ -37,7 +37,7 @@ export class FcmService {
       }
       this.logger.log('Firebase Admin initialized');
     } catch (e) {
-      this.logger.error('Firebase Admin init failed', e);
+      this.logger.error('Firebase Admin init failed (credentials redacted)');
     }
   }
 
@@ -46,11 +46,8 @@ export class FcmService {
     if (!targets.length) return { sent: 0, failed: 0 };
 
     if (!this.app) {
-      // Test mode — log the notification
-      this.logger.log(
-        `[FCM TEST] To: ${targets.join(', ')} | "${msg.title}": ${msg.body}`,
-      );
-      return { sent: targets.length, failed: 0 };
+      this.logger.warn('FCM unavailable: no notification sent');
+      return { sent: 0, failed: targets.length };
     }
 
     try {
@@ -60,15 +57,16 @@ export class FcmService {
         notification: { title: msg.title, body: msg.body },
         data: msg.data ?? {},
         android: {
+          priority: 'high',
           notification: {
-            channelId: 'mbongo_channel_v2',
-            sound: 'mbongo_notif',
+            channelId: 'mbongo_voice_v3',
+            sound: 'mbongo_voice',
           },
         },
         apns: {
           payload: {
             aps: {
-              sound: 'mbongo_notif.wav',
+              sound: 'mbongo_voice.wav',
             },
           },
         },
@@ -83,7 +81,7 @@ export class FcmService {
       });
       return { sent: res.successCount, failed: res.failureCount };
     } catch (e) {
-      this.logger.error('FCM send error', e);
+      this.logger.error('FCM send failed', { code: (e as { code?: string })?.code ?? 'unknown' });
       return { sent: 0, failed: targets.length };
     }
   }

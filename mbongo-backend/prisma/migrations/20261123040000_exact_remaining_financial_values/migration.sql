@@ -1,0 +1,23 @@
+-- Exact financial storage. Rates keep eight places, percentages six and amounts two.
+BEGIN;
+ALTER TABLE "ExchangeRate" ALTER COLUMN "buyRate" TYPE DECIMAL(24,8) USING ROUND("buyRate"::numeric, 8);
+ALTER TABLE "ExchangeRate" ALTER COLUMN "sellRate" TYPE DECIMAL(24,8) USING ROUND("sellRate"::numeric, 8);
+ALTER TABLE "VirtualCard" ALTER COLUMN "balance" TYPE DECIMAL(18,2) USING ROUND("balance"::numeric, 2);
+ALTER TABLE "VirtualCardOperation" ALTER COLUMN "amount" TYPE DECIMAL(18,2) USING ROUND("amount"::numeric, 2);
+ALTER TABLE "VirtualCardOperation" ALTER COLUMN "balanceBefore" TYPE DECIMAL(18,2) USING ROUND("balanceBefore"::numeric, 2);
+ALTER TABLE "VirtualCardOperation" ALTER COLUMN "balanceAfter" TYPE DECIMAL(18,2) USING ROUND("balanceAfter"::numeric, 2);
+ALTER TABLE "PaymentLink" ALTER COLUMN "amount" TYPE DECIMAL(18,2) USING ROUND("amount"::numeric, 2);
+ALTER TABLE "Merchant" ALTER COLUMN "dailyVolume" TYPE DECIMAL(18,2) USING ROUND("dailyVolume"::numeric, 2);
+ALTER TABLE "WithdrawalCode" ALTER COLUMN "amount" TYPE DECIMAL(18,2) USING ROUND("amount"::numeric, 2);
+ALTER TABLE "TransactionFee" ALTER COLUMN "fixedFee" TYPE DECIMAL(18,2) USING ROUND("fixedFee"::numeric, 2);
+ALTER TABLE "TransactionFee" ALTER COLUMN "percentFee" TYPE DECIMAL(12,6) USING ROUND("percentFee"::numeric, 6);
+ALTER TABLE "TransactionFee" ALTER COLUMN "minAmount" TYPE DECIMAL(18,2) USING ROUND("minAmount"::numeric, 2);
+ALTER TABLE "TransactionFee" ALTER COLUMN "maxAmount" TYPE DECIMAL(18,2) USING ROUND("maxAmount"::numeric, 2);
+ALTER TABLE "TransactionFee" ALTER COLUMN "dailyLimit" TYPE DECIMAL(18,2) USING ROUND("dailyLimit"::numeric, 2);
+ALTER TABLE "TransactionFee" ALTER COLUMN "monthlyLimit" TYPE DECIMAL(18,2) USING ROUND("monthlyLimit"::numeric, 2);
+ALTER TABLE "TransactionFee" ALTER COLUMN "agentFixedCommission" TYPE DECIMAL(18,2) USING ROUND("agentFixedCommission"::numeric, 2);
+ALTER TABLE "TransactionFee" ALTER COLUMN "agentPercentCommission" TYPE DECIMAL(12,6) USING ROUND("agentPercentCommission"::numeric, 6);
+ALTER TABLE "Currency" ALTER COLUMN "rate" TYPE DECIMAL(24,8) USING ROUND("rate"::numeric, 8);
+ALTER TABLE "LinkedBankAccount" ALTER COLUMN "balance" TYPE DECIMAL(18,2) USING ROUND("balance"::numeric, 2);
+ALTER TABLE "MonthlyBudget" ALTER COLUMN "limitAmount" TYPE DECIMAL(18,2) USING ROUND("limitAmount"::numeric, 2);
+COMMIT;

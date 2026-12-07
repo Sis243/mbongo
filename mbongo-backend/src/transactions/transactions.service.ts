@@ -1,3 +1,13 @@
+import { decimal, type MoneyValue } from '../common/money';
+import { Prisma } from '@prisma/client';
+import { ExchangeService } from '../exchange/exchange.service';
+import { MerchantSettlementService } from './merchant-settlement.service';
+import { MerchantPaymentQuoteDto } from './dto/create-merchant-payment.dto';
+import { readExchangeRates } from '../exchange/exchange-rates';
+import { communityFee, communityFeePolicy } from '../common/community-fees';
+import { balanceField, financialTransaction, positiveAmount } from '../common/financial-transaction';
+import { requireCashAgent, requireApprovedBusinessForPhone } from '../common/business-access';
+import { isProductionLike } from '../config/runtime-config';
 import {
   BadRequestException,
   Inject,
@@ -5,8 +15,9 @@ import {
   Logger,
   NotFoundException,
   Optional,
+  ServiceUnavailableException,
 } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { randomUUID, randomInt, timingSafeEqual } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
 import { FcmService } from '../notifications/fcm.service';
 import { InboxService } from '../inbox/inbox.service';
@@ -23,6 +34,11 @@ import { CreateWithdrawalDto } from './dto/create-withdrawal.dto';
 import { CreateWithdrawalCodeDto, RedeemWithdrawalCodeDto } from './dto/create-withdrawal-code.dto';
 import type { SmsAdapter } from '../sms/sms-adapter.interface';
 import { CinetpayService } from '../cinetpay/cinetpay.service';
+import { CinetpayCheckout } from './cinetpay-checkout.service';
+import { cashQuote, cashQuoteResponse, confirmCashFee } from '../common/cash-fees';
+import { CinetpayDepositDto } from './dto/cash-quote.dto';
+import { AgentCashDepositDto } from './dto/agent-cash-deposit.dto';
+import { assertCashLimit } from '../common/agent-cash-limit';
 
 const DEFAULT_FEE_RULES: Record<string, { maxAmount: number; fixedFee: number; percentFee: number; agentFixedCommission: number; agentPercentCommission: number }> = {
   'add-money':    { maxAmount: 5_000_000,  fixedFee: 0, percentFee: 0.5, agentFixedCommission: 0, agentPercentCommission: 0.25 },
@@ -50,8 +66,9 @@ export class TransactionsService {
 
   private async loadFeeRule(feeId: string) {
     const dbFee = await this.prisma.transactionFee?.findUnique({
-      where: { id: feeId, isActive: true },
+      where: { id: feeId },
     });
+    if (dbFee?.isActive === false) throw new BadRequestException('Ce service est désactivé dans la tarification');
     if (dbFee) {
       return {
         maxAmount: dbFee.maxAmount,
@@ -64,8 +81,9 @@ export class TransactionsService {
     return DEFAULT_FEE_RULES[feeId] ?? DEFAULT_FEE_RULES['add-money'];
   }
 
-  private calculateFee(amount: number, rule: { fixedFee: number; percentFee: number }) {
-    return Number((rule.fixedFee + amount * (rule.percentFee / 100)).toFixed(2));
+  private calculateFee(amount: number, rule: { fixedFee: MoneyValue; percentFee: MoneyValue }) {
+    if (decimal(rule.fixedFee).isNegative() || decimal(rule.percentFee).isNegative()) throw new BadRequestException('Règle de frais invalide');
+    return decimal(rule.fixedFee).plus(decimal(amount).times(rule.percentFee).div(100)).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toNumber();
   }
 
   async listForUser(userId?: string) {
@@ -94,11 +112,14 @@ export class TransactionsService {
     const userMap = new Map(users.map((u) => [u.id, u]));
 
     return transactions.map((t) => {
-      const isCredit = !!userId && t.receiverId === userId;
+      // A money request stores the requester as sender and the payer as
+      // receiver. The resulting money movement runs in the opposite direction.
+      const isCredit = !!userId && (t.type === 'MONEY_REQUEST' ? t.senderId === userId : t.receiverId === userId);
       const sender = t.senderId ? (userMap.get(t.senderId) ?? null) : null;
       const receiver = t.receiverId ? (userMap.get(t.receiverId) ?? null) : null;
-      const counterpartyName = isCredit ? (sender?.name ?? null) : (receiver?.name ?? null);
-      const counterpartyPhone = isCredit ? (sender?.phone ?? null) : (receiver?.phone ?? null);
+      const counterparty = t.senderId === userId ? receiver : sender;
+      const counterpartyName = counterparty?.name ?? null;
+      const counterpartyPhone = counterparty?.phone ?? null;
       return {
         ...this.serializeTransaction(t),
         senderName: sender?.name ?? null,
@@ -106,6 +127,8 @@ export class TransactionsService {
         counterpartyName,
         counterpartyPhone,
         isCredit,
+        ...(t.type === 'SAVINGS_DEPOSIT' ? { description: 'Dépôt dans votre épargne' }
+          : t.type === 'SAVINGS_WITHDRAW' ? { description: 'Retrait de votre épargne' } : {}),
       };
     });
   }
@@ -157,20 +180,23 @@ export class TransactionsService {
     }
 
     const txCurrency = body.currency === 'USD' ? 'USD' : 'CDF';
-    // Si USD, convertir en CDF pour le wallet (wallets sont CDF-based)
+    const field = balanceField(txCurrency);
+    // Fee rules and limits are expressed in CDF; settlement remains in the selected currency.
     let cdfAmount = body.amount;
     let cdfRate = 1;
     if (txCurrency === 'USD') {
       const rateRow = await this.prisma.currency.findUnique({ where: { id: 'CDF' } });
-      cdfRate = Number(rateRow?.rate ?? 2800);
+      cdfRate = (await readExchangeRates(this.prisma)).referenceRate;
+      if (!Number.isFinite(cdfRate) || cdfRate <= 0 || !rateRow?.isEnabled) throw new BadRequestException('Taux de change indisponible');
       cdfAmount = Number((body.amount * cdfRate).toFixed(2));
     }
 
-    const fee = this.calculateFee(cdfAmount, feeRule);
-    const totalDebit = Number((cdfAmount + fee).toFixed(2));
+    this.assertAmountWithin(cdfAmount, feeRule.maxAmount);
+    const fee = Number((this.calculateFee(cdfAmount, feeRule) / cdfRate).toFixed(2));
+    const totalDebit = decimal(body.amount).plus(fee).toNumber();
 
     // Early UX check — the atomic guard is inside the $transaction via debitWallet
-    if (senderWallet.balance < totalDebit) {
+    if (decimal(senderWallet[field]).lessThan(totalDebit)) {
       throw new BadRequestException('Solde insuffisant (montant + frais)');
     }
 
@@ -179,13 +205,13 @@ export class TransactionsService {
       const freshSenderWallet = await tx.wallet.findUnique({ where: { id: senderWallet.id } });
       if (!freshSenderWallet) throw new NotFoundException('Wallet emetteur introuvable');
       // Débiter montant + frais (en CDF) de l'expéditeur
-      const updatedSenderWallet = await this.debitWallet(tx, freshSenderWallet, totalDebit);
+      const updatedSenderWallet = await this.debitWallet(tx, freshSenderWallet, totalDebit, txCurrency);
 
       const updatedReceiverWallet = await tx.wallet.update({
         where: { id: receiverWallet.id },
         data: {
-          balance: {
-            increment: cdfAmount,
+          [field]: {
+            increment: body.amount,
           },
         },
       });
@@ -215,11 +241,11 @@ export class TransactionsService {
             transactionId: transaction.id,
             entryType: 'TRANSFER',
             direction: 'DEBIT',
-            amount: body.amount,
-            balanceBefore: freshSenderWallet.balance,
-            balanceAfter: updatedSenderWallet.balance,
+            amount: totalDebit,
+            balanceBefore: decimal(updatedSenderWallet[field]).plus(totalDebit),
+            balanceAfter: updatedSenderWallet[field],
             description: body.description?.trim() ?? 'Transfert sortant',
-            metadata: JSON.stringify({ receiverId: receiverUserId }),
+            metadata: JSON.stringify({ receiverId: receiverUserId, currency: txCurrency, fee }),
           },
           {
             walletId: receiverWallet.id,
@@ -227,10 +253,10 @@ export class TransactionsService {
             entryType: 'TRANSFER',
             direction: 'CREDIT',
             amount: body.amount,
-            balanceBefore: receiverWallet.balance,
-            balanceAfter: updatedReceiverWallet.balance,
+            balanceBefore: decimal(updatedReceiverWallet[field]).minus(body.amount),
+            balanceAfter: updatedReceiverWallet[field],
             description: body.description?.trim() ?? 'Transfert entrant',
-            metadata: JSON.stringify({ senderId }),
+            metadata: JSON.stringify({ senderId, currency: txCurrency }),
           },
         ],
       });
@@ -249,9 +275,9 @@ export class TransactionsService {
     // Envoyeur — TRANSFER_OUT
     const outTitle = 'Virement envoyé';
     const outBody = `Vous avez envoyé ${amountFmt} ${txCurrency}${cdfFmt} à ${receiverUser?.name ?? 'un utilisateur'}`;
-    this.inbox.push(senderId, 'TRANSFER_OUT', outTitle, outBody, { txId: createdTx.id, amount: body.amount }).catch(() => undefined);
+    await this.inbox.push(senderId, 'TRANSFER_OUT', outTitle, outBody, { txId: createdTx.id, amount: body.amount }).catch(() => undefined);
     if (senderUser?.fcmToken) {
-      this.fcm.send({ token: senderUser.fcmToken, title: outTitle, body: outBody, data: { type: 'TRANSFER_OUT', txId: createdTx.id } }).catch(() => {});
+      await this.fcm.send({ token: senderUser.fcmToken, title: outTitle, body: outBody, data: { type: 'TRANSFER_OUT', txId: createdTx.id } }).catch(() => {});
     }
     if (senderUser?.phone) {
       this.sms.send(senderUser.phone, `MBONGO: -${amountFmt} ${txCurrency} vers ${receiverUser?.name ?? 'beneficiaire'}. Ref ${createdTx.reference}`).catch(() => {});
@@ -260,9 +286,9 @@ export class TransactionsService {
     // Receveur — TRANSFER_IN
     const inTitle = 'Virement reçu';
     const inBody = `${senderUser?.name ?? 'Un utilisateur'} vous a envoyé ${amountFmt} ${txCurrency}${cdfFmt}`;
-    this.inbox.push(receiverUserId, 'TRANSFER_IN', inTitle, inBody, { txId: createdTx.id, amount: body.amount }).catch(() => undefined);
+    await this.inbox.push(receiverUserId, 'TRANSFER_IN', inTitle, inBody, { txId: createdTx.id, amount: body.amount }).catch(() => undefined);
     if (receiverUser?.fcmToken) {
-      this.fcm.send({ token: receiverUser.fcmToken, title: inTitle, body: inBody, data: { type: 'TRANSFER_IN', txId: createdTx.id } }).catch(() => {});
+      await this.fcm.send({ token: receiverUser.fcmToken, title: inTitle, body: inBody, data: { type: 'TRANSFER_IN', txId: createdTx.id } }).catch(() => {});
     }
     if (receiverUser?.phone) {
       this.sms.send(receiverUser.phone, `MBONGO: +${amountFmt} ${txCurrency} de ${senderUser?.name ?? 'expediteur'}. Ref ${createdTx.reference}`).catch(() => {});
@@ -271,123 +297,94 @@ export class TransactionsService {
     return this.serializeTransaction(createdTx);
   }
 
+  async agentCashDeposit(agentUserId: string, body: AgentCashDepositDto) {
+    if (body.cashReceived !== true || !body.idempotencyKey?.trim()) throw new BadRequestException('Confirmez les espèces reçues et la référence de la demande');
+    const result = await financialTransaction(this.prisma, async tx => {
+      const agent = await requireCashAgent(tx, agentUserId);
+      const customer = await tx.user.findUnique({ where: { phone: body.phone.trim() } });
+      if (!customer || customer.status !== 'ACTIVE' || customer.id === agentUserId) throw new BadRequestException('Client actif distinct de l’agent obligatoire');
+      for (const id of [agentUserId, customer.id]) {
+        const kyc = await tx.kycSubmission.findFirst({ where: { userId: id }, orderBy: { createdAt: 'desc' }, select: { status: true } });
+        if (kyc?.status !== 'APPROVED') throw new BadRequestException('KYC approuvé obligatoire pour le client et l’agent');
+      }
+      const idempotencyKey = `agent-deposit:${agentUserId}:${body.idempotencyKey.trim()}`;
+      const existing = await tx.transaction.findUnique({ where: { idempotencyKey } });
+      if (existing) {
+        if (existing.receiverId !== customer.id || existing.currency !== body.currency || !existing.amount.equals(body.amount) || this.parseJsonObject(existing.metadata).description !== (body.description?.trim() ?? '')) throw new BadRequestException('Cette clé correspond à un autre dépôt');
+        confirmCashFee(existing.fee, body.expectedFee);
+        return { transaction: existing, replayed: true };
+      }
+      const quote = await cashQuote(tx, 'add-money', body.amount, body.currency, true);
+      confirmCashFee(quote.fee, body.expectedFee);
+      await assertCashLimit(tx, agent, 'DEPOSIT', quote.amount, body.currency);
+      const field = balanceField(body.currency);
+      const source = await tx.wallet.findUniqueOrThrow({ where: { userId: agentUserId } });
+      const target = await tx.wallet.findUniqueOrThrow({ where: { userId: customer.id } });
+      const debit = await tx.wallet.updateMany({ where: { id: source.id, [field]: { gte: quote.total } }, data: { [field]: { decrement: quote.total } } });
+      if (debit.count !== 1) throw new BadRequestException('Solde agent insuffisant pour le montant et les frais');
+      const credited = await tx.wallet.update({ where: { id: target.id }, data: { [field]: { increment: quote.amount } } });
+      const transaction = await tx.transaction.create({ data: { type: 'DEPOSIT_AGENT', status: 'SUCCESS', senderId: agentUserId, receiverId: customer.id,
+        agentId: agent.id, amount: quote.amount, fee: quote.fee, currency: body.currency, reference: this.createReference('DAC'), idempotencyKey,
+        metadata: JSON.stringify({ source: 'agent_cash', description: body.description?.trim() ?? '', cashReceived: true, totalPaid: quote.total.toNumber(), agentCommission: quote.agentCommissionCdf.toNumber(), agentCommissionCurrency: 'CDF', commissionReferenceRate: quote.referenceRate.toNumber() }) } });
+      await tx.walletLedgerEntry.createMany({ data: [
+        { walletId: source.id, transactionId: transaction.id, entryType: 'AGENT_CASH_IN', direction: 'DEBIT', amount: quote.total, balanceBefore: source[field], balanceAfter: decimal(source[field]).minus(quote.total), metadata: JSON.stringify({ currency: body.currency }) },
+        { walletId: target.id, transactionId: transaction.id, entryType: 'DEPOSIT', direction: 'CREDIT', amount: quote.amount, balanceBefore: target[field], balanceAfter: credited[field], metadata: JSON.stringify({ currency: body.currency }) },
+      ] });
+      await tx.cashAgent.update({ where: { id: agent.id }, data: { commissionBalance: { increment: quote.agentCommissionCdf } } });
+      return { transaction, replayed: false };
+    }, true);
+    if (!result.replayed) await this.inbox.push(result.transaction.receiverId!, 'CREDIT', 'Dépôt agent confirmé', `${body.amount} ${body.currency} crédités. Référence ${result.transaction.reference}`, { txId: result.transaction.id }).catch(() => undefined);
+    return { ...this.serializeTransaction(result.transaction), replayed: result.replayed };
+  }
+
   async createDeposit(body: CreateDepositDto) {
+    if (isProductionLike()) throw new BadRequestException('Ce canal de dépôt direct n’est pas connecté. Utilisez un dépôt confirmé par le prestataire ou par un agent habilité.');
     const userId = this.requireUserId(body.userId);
-    const feeRule = await this.loadFeeRule('add-money');
-    this.assertAmountWithin(body.amount, feeRule.maxAmount);
     const source = body.source?.trim() || 'MBONGO';
     const description = body.description?.trim() ?? '';
-    const idempotencyKey = this.normalizeIdempotencyKey(body.idempotencyKey);
-    const existingTransaction = await this.findIdempotentTransaction(userId, idempotencyKey);
-    if (existingTransaction) return this.serializeTransaction(existingTransaction);
-
+    const currency = body.currency ?? 'CDF';
+    const key = body.idempotencyKey?.trim() ? `deposit:${userId}:${body.idempotencyKey.trim()}` : undefined;
     const cashAgent = await this.findActiveCashAgent(body.agentId);
+    if (this.isCashDepositSource(source) && !cashAgent) throw new BadRequestException('Agent cash actif obligatoire pour un depot cash');
     await this.assertAgentDailyLimit(cashAgent, 'CASH_IN', body.amount);
-    const agentName = cashAgent?.name ?? body.agentName?.trim() ?? '';
-    const agentCommission = cashAgent ? this.calculateAgentCommission(body.amount, feeRule) : 0;
-
-    if (this.isCashDepositSource(source) && !cashAgent) {
-      throw new BadRequestException('Agent cash actif obligatoire pour un depot cash');
-    }
-
-    const wallet = await this.prisma.wallet.findUnique({
-      where: { userId },
-    });
-
-    if (!wallet) {
-      throw new NotFoundException('Wallet introuvable');
-    }
-
-    const fee = this.calculateFee(body.amount, feeRule);
-    const reference = this.createReference('DEP');
-    const metadata = {
-      source,
-      description,
-      agentId: cashAgent?.id,
-      agentName,
-      agentCommission,
-      providerStatus: 'PENDING',
-    };
-
-    const pendingTransaction = await this.prisma.transaction.create({
-      data: {
-        type: description ? `DEPOSIT:${description}` : 'DEPOSIT',
-        status: 'PENDING',
-        amount: body.amount,
-        fee,
-        idempotencyKey: idempotencyKey ?? undefined,
-        receiverId: userId,
-        agentId: cashAgent?.id,
-        reference,
-        metadata: JSON.stringify(metadata),
-      },
-    });
-
-    if (this.shouldFailSandbox(metadata)) {
-      const transaction = await this.prisma.transaction.update({
-        where: { id: pendingTransaction.id },
-        data: {
-          status: 'FAILED',
-          metadata: JSON.stringify({
-            ...metadata,
-            providerStatus: 'FAILED',
-            failureReason: 'Sandbox provider refusal',
-          }),
-        },
-      });
-
-      return this.serializeTransaction(transaction);
-    }
-
-    const isUsd = body.currency === 'USD';
-    const confirmedDeposit = await this.prisma.$transaction(async (tx) => {
-      const updatedWallet = await tx.wallet.update({
-        where: { id: wallet.id },
-        data: isUsd
-          ? { usdBalance: { increment: body.amount } }
-          : { balance: { increment: body.amount } },
-      });
-
-      const transaction = await tx.transaction.update({
-        where: { id: pendingTransaction.id },
-        data: {
-          status: 'SUCCESS',
-          metadata: JSON.stringify({
-            ...metadata,
-            currency: body.currency ?? 'CDF',
-            providerStatus: 'SUCCESS',
-            settledAt: new Date().toISOString(),
-          }),
-        },
-      });
-
-      if (cashAgent && agentCommission > 0) {
-        await tx.cashAgent.update({
-          where: { id: cashAgent.id },
-          data: {
-            commissionBalance: {
-              increment: agentCommission,
-            },
-          },
-        });
+    const isUsd = currency === 'USD';
+    const result = await financialTransaction(this.prisma, async tx => {
+      if (key) {
+        const existing = await tx.transaction.findUnique({ where: { idempotencyKey: key } });
+        if (existing) {
+          const meta = this.parseJsonObject(existing.metadata);
+          if (existing.receiverId !== userId || !existing.type.startsWith('DEPOSIT') || !existing.amount.equals(body.amount) || existing.currency !== currency || meta.source !== source || meta.description !== description || existing.agentId !== (cashAgent?.id ?? null))
+            throw new BadRequestException('Cette cle correspond a un autre depot');
+          confirmCashFee(existing.fee, body.expectedFee);
+          return { transaction: existing, replayed: true };
+        }
       }
-
-      await tx.walletLedgerEntry.create({
-        data: {
-          walletId: wallet.id,
-          transactionId: transaction.id,
-          entryType: 'DEPOSIT',
-          direction: 'CREDIT',
-          amount: body.amount,
-          balanceBefore: isUsd ? wallet.usdBalance : wallet.balance,
-          balanceAfter: isUsd ? updatedWallet.usdBalance : updatedWallet.balance,
-          description: description || 'Depot wallet',
-          metadata: JSON.stringify({ source, agentName, agentCommission, currency: body.currency ?? 'CDF' }),
-        },
-      });
-
-      return transaction;
-    });
+      const quote = await cashQuote(tx, 'add-money', body.amount, currency, !!cashAgent);
+      confirmCashFee(quote.fee, body.expectedFee);
+      const wallet = await tx.wallet.findUnique({ where: { userId } });
+      if (!wallet) throw new NotFoundException('Wallet introuvable');
+      const metadata = { source, description, currency, simulated: true, feeMode: 'ADDED_TO_DEPOSIT',
+        totalPaid: quote.total.toNumber(), agentId: cashAgent?.id, agentName: cashAgent?.name ?? '',
+        agentCommission: quote.agentCommissionCdf.toNumber(), agentCommissionCurrency: 'CDF', commissionReferenceRate: quote.referenceRate.toNumber() };
+      const failed = this.shouldFailSandbox(metadata);
+      const transaction = await tx.transaction.create({ data: {
+        type: description ? `DEPOSIT:${description}` : 'DEPOSIT', status: failed ? 'FAILED' : 'SUCCESS',
+        amount: quote.amount, fee: quote.fee, currency, idempotencyKey: key, receiverId: userId, agentId: cashAgent?.id,
+        reference: this.createReference('DEP'), metadata: JSON.stringify({ ...metadata, feeCollected: !failed,
+          providerStatus: failed ? 'FAILED' : 'SUCCESS' }),
+      } });
+      if (failed) return { transaction, replayed: false };
+      const field = balanceField(currency);
+      const updated = await tx.wallet.update({ where: { id: wallet.id }, data: { [field]: { increment: quote.amount } } });
+      if (cashAgent && quote.agentCommissionCdf.greaterThan(0)) await tx.cashAgent.update({ where: { id: cashAgent.id },
+        data: { commissionBalance: { increment: quote.agentCommissionCdf } } });
+      await tx.walletLedgerEntry.create({ data: { walletId: wallet.id, transactionId: transaction.id, entryType: 'DEPOSIT',
+        direction: 'CREDIT', amount: quote.amount, balanceBefore: wallet[field], balanceAfter: updated[field],
+        description: description || 'Depot wallet', metadata: JSON.stringify(metadata) } });
+      return { transaction, replayed: false };
+    }, true);
+    const confirmedDeposit = result.transaction;
+    if (result.replayed || confirmedDeposit.status !== 'SUCCESS') return this.serializeTransaction(confirmedDeposit);
 
     // Inbox + FCM — confirm deposit to user (non-blocking)
     const depositUser = await this.prisma.user.findUnique({ where: { id: userId }, select: { phone: true, fcmToken: true } });
@@ -395,9 +392,9 @@ export class TransactionsService {
     const depAmtFmt = isUsd ? `$${body.amount.toFixed(2)}` : `${body.amount.toLocaleString()} CDF`;
     const depTitle = 'Dépôt confirmé';
     const depBody = `${depAmtFmt} ont été crédités sur votre compte.`;
-    this.inbox.push(userId, 'CREDIT', depTitle, depBody, { txId: confirmedDeposit.id, amount: body.amount, source: body.source, currency: depCurrency }).catch(() => undefined);
+    await this.inbox.push(userId, 'CREDIT', depTitle, depBody, { txId: confirmedDeposit.id, amount: body.amount, source: body.source, currency: depCurrency }).catch(() => undefined);
     if (depositUser?.fcmToken) {
-      this.fcm.send({ token: depositUser.fcmToken, title: depTitle, body: depBody, data: { type: 'DEPOSIT_SUCCESS', txId: confirmedDeposit.id } }).catch(() => {});
+      await this.fcm.send({ token: depositUser.fcmToken, title: depTitle, body: depBody, data: { type: 'DEPOSIT_SUCCESS', txId: confirmedDeposit.id } }).catch(() => {});
     }
     if (depositUser?.phone) {
       this.sms.send(depositUser.phone, `MBONGO: +${depAmtFmt} credite sur votre compte.`).catch(() => {});
@@ -408,90 +405,25 @@ export class TransactionsService {
 
   // ── CinetPay Checkout ─────────────────────────────────────────────────────
 
-  async createCinetpayDeposit(
-    userId: string,
-    body: { amount: number; currency?: string; description?: string },
-  ) {
+  async quoteDeposit(amount: number, currency = 'CDF') {
+    return cashQuoteResponse(await cashQuote(this.prisma, 'add-money', amount, currency));
+  }
+
+  async quoteWithdrawalCode(amount: number, currency = 'CDF') {
+    return cashQuoteResponse(await cashQuote(this.prisma, 'withdrawal', amount, currency, true));
+  }
+
+  async createCinetpayDeposit(userId: string, body: CinetpayDepositDto) {
+    if (isProductionLike() && process.env.CINETPAY_SETTLEMENT_VERIFIED !== 'true') {
+      throw new ServiceUnavailableException('Dépôts fournisseur indisponibles : validation du règlement requise');
+    }
     if (!this.cinetpay?.isConfigured()) {
       throw new BadRequestException('CinetPay non configuré — vérifiez CINETPAY_API_KEY et CINETPAY_API_PASSWORD');
     }
 
-    const feeRule = await this.loadFeeRule('add-money');
-    this.assertAmountWithin(body.amount, feeRule.maxAmount);
-
-    const currency = body.currency ?? 'CDF';
-    const description = body.description?.trim() || 'Dépôt MBONGO';
-    const fee = this.calculateFee(body.amount, feeRule);
-    const cinetpayTxId = this.cinetpay.generateTransactionId();
-
-    const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new NotFoundException('Utilisateur introuvable');
-
-    // Crée la transaction en attente avec le cinetpayTxId comme référence
-    const tx = await this.prisma.transaction.create({
-      data: {
-        type: 'DEPOSIT_CINETPAY',
-        status: 'PENDING',
-        amount: body.amount,
-        fee,
-        receiverId: userId,
-        reference: cinetpayTxId,
-        metadata: JSON.stringify({ source: 'CinetPay', currency, description, cinetpayTxId }),
-      },
-    });
-
-    // Appel API CinetPay pour créer la session de paiement
-    let checkout: Awaited<ReturnType<typeof this.cinetpay.initiateCheckout>>;
-    try {
-      checkout = await this.cinetpay!.initiateCheckout({
-        transactionId: cinetpayTxId,
-        amount: body.amount,
-        currency,
-        description,
-        customerName: user.name?.split(' ')[0],
-        customerSurname: user.name?.split(' ').slice(1).join(' ') || user.name,
-        customerPhone: user.phone,
-        customerEmail: user.email ?? undefined,
-      });
-    } catch (err) {
-      // Annuler la transaction PENDING si CinetPay refuse
-      await this.prisma.transaction.delete({ where: { id: tx.id } }).catch(() => {});
-      throw err;
-    }
-
-    // Stocke le notifyToken pour validation ultérieure du webhook
-    if (checkout.notifyToken) {
-      await this.prisma.transaction.update({
-        where: { id: tx.id },
-        data: { metadata: JSON.stringify({ source: 'CinetPay', currency, description, cinetpayTxId, notifyToken: checkout.notifyToken }) },
-      });
-    }
-
-    // Notif: paiement en attente
-    this.inbox.push(userId, 'SYSTEM', 'Paiement CinetPay en cours',
-      'Complétez le paiement sur la page CinetPay. Votre compte sera crédité automatiquement.',
-      { txId: tx.id, cinetpayTxId },
-    ).catch(() => {});
-
-    if (user.fcmToken) {
-      this.fcm.send({
-        token: user.fcmToken,
-        title: 'Paiement CinetPay en attente',
-        body: 'Ouvrez le lien pour finaliser votre dépôt.',
-        data: { type: 'DEPOSIT_PENDING', txId: tx.id },
-      }).catch(() => {});
-    }
-
-    return {
-      ...this.serializeTransaction(tx),
-      paymentUrl: checkout.paymentUrl,
-      paymentToken: checkout.paymentToken,
-      pendingConfirmation: true,
-      message: 'Complétez le paiement sur la page CinetPay. Votre compte sera crédité automatiquement.',
-    };
+    return new CinetpayCheckout(this.prisma, this.cinetpay, this.inbox).start(userId, body);
   }
 
-  // Appelé par CinetpayController lors de la réception du webhook (nouvelle API CinetPay)
   async confirmCinetpayDeposit(merchantTxId: string, incomingNotifyToken: string) {
     const tx = await this.prisma.transaction.findFirst({
       where: { reference: merchantTxId, type: 'DEPOSIT_CINETPAY', status: 'PENDING' },
@@ -505,30 +437,38 @@ export class TransactionsService {
     const userId = tx.receiverId!;
     const meta = JSON.parse(tx.metadata ?? '{}') as Record<string, unknown>;
     const isUsd = (meta.currency as string) === 'USD';
+    const feeCollected = meta.feeMode === 'ADDED_TO_DEPOSIT';
 
     // Validation du notify_token pour authentifier la notification
     const storedToken = meta.notifyToken as string | undefined;
-    if (storedToken && storedToken !== incomingNotifyToken) {
+    if (!storedToken || !incomingNotifyToken || Buffer.byteLength(storedToken) !== Buffer.byteLength(incomingNotifyToken) ||
+      !timingSafeEqual(Buffer.from(storedToken), Buffer.from(incomingNotifyToken))) {
       this.logger.warn(`[CINETPAY-WEBHOOK] notify_token invalide pour ${merchantTxId}`);
       return;
     }
 
     // Toujours re-vérifier le statut réel auprès de CinetPay (règle de sécurité)
+    const expectedProviderAmount = feeCollected ? decimal(tx.amount).plus(tx.fee) : decimal(tx.amount);
     let verifiedStatus: 'ACCEPTED' | 'PENDING' | 'FAILED' = 'PENDING';
     try {
       const verify = await this.cinetpay!.verifyPayment(merchantTxId);
       verifiedStatus = verify.status;
+      if (verifiedStatus === 'ACCEPTED' && (verify.transactionId !== merchantTxId ||
+        !Number.isFinite(verify.amount) || verify.amount !== expectedProviderAmount.toNumber() || verify.currency !== meta.currency)) {
+        this.logger.warn('Confirmation fournisseur incomplète ou incohérente : aucun crédit');
+        return;
+      }
     } catch (e) {
       this.logger.error(`[CINETPAY-WEBHOOK] Erreur vérification: ${e}`);
       return;
     }
 
     if (verifiedStatus === 'FAILED') {
-      await this.prisma.transaction.update({
-        where: { id: tx.id },
+      await this.prisma.transaction.updateMany({
+        where: { id: tx.id, status: 'PENDING' },
         data: { status: 'FAILED', metadata: JSON.stringify({ ...meta, providerStatus: 'FAILED' }) },
       });
-      this.inbox.push(userId, 'SYSTEM', 'Paiement CinetPay échoué',
+      await this.inbox.push(userId, 'SYSTEM', 'Paiement CinetPay échoué',
         'Le paiement CinetPay a échoué. Aucun montant n\'a été prélevé.',
         { txId: tx.id },
       ).catch(() => {});
@@ -540,7 +480,7 @@ export class TransactionsService {
       return;
     }
 
-    // ACCEPTED — montant = tx.amount (l'API CinetPay ne retourne plus le montant dans verify)
+    // ACCEPTED only after provider reference, amount and currency match.
     const verifiedAmount = tx.amount;
 
     const wallet = await this.prisma.wallet.findUnique({ where: { userId } });
@@ -549,7 +489,9 @@ export class TransactionsService {
       return;
     }
 
-    await this.prisma.$transaction(async (prisma) => {
+    const credited = await this.prisma.$transaction(async (prisma) => {
+      const claim = await prisma.transaction.updateMany({ where: { id: tx.id, status: 'PENDING' }, data: { status: 'SUCCESS' } });
+      if (claim.count !== 1) return false;
       const updatedWallet = await prisma.wallet.update({
         where: { id: wallet.id },
         data: isUsd
@@ -561,7 +503,7 @@ export class TransactionsService {
         data: {
           status: 'SUCCESS',
           amount: verifiedAmount,
-          metadata: JSON.stringify({ ...meta, providerStatus: 'COMPLETED', settledAt: new Date().toISOString() }),
+          metadata: JSON.stringify({ ...meta, feeCollected, providerStatus: 'COMPLETED', settledAt: new Date().toISOString() }),
         },
       });
       await prisma.walletLedgerEntry.create({
@@ -571,25 +513,27 @@ export class TransactionsService {
           entryType: 'DEPOSIT',
           direction: 'CREDIT',
           amount: verifiedAmount,
-          balanceBefore: isUsd ? wallet.usdBalance : wallet.balance,
+          balanceBefore: decimal(isUsd ? updatedWallet.usdBalance : updatedWallet.balance).minus(verifiedAmount),
           balanceAfter: isUsd ? updatedWallet.usdBalance : updatedWallet.balance,
           description: 'Dépôt CinetPay confirmé',
           metadata: JSON.stringify({ source: 'CinetPay', currency: meta.currency ?? 'CDF' }),
         },
       });
+      return true;
     });
+    if (!credited) return;
 
     const currency = (meta.currency as string) ?? 'CDF';
     const amtFmt = isUsd ? `$${verifiedAmount.toFixed(2)}` : `${verifiedAmount.toLocaleString()} CDF`;
     const notifBody = `${amtFmt} via CinetPay ont été crédités sur votre compte.`;
 
-    this.inbox.push(userId, 'CREDIT', 'Dépôt CinetPay confirmé ✓', notifBody, {
+    await this.inbox.push(userId, 'CREDIT', 'Dépôt CinetPay confirmé ✓', notifBody, {
       txId: tx.id, amount: verifiedAmount, currency,
     }).catch(() => {});
 
     const depUser = await this.prisma.user.findUnique({ where: { id: userId }, select: { fcmToken: true, phone: true } });
     if (depUser?.fcmToken) {
-      this.fcm.send({
+      await this.fcm.send({
         token: depUser.fcmToken,
         title: 'Dépôt confirmé ✓',
         body: notifBody,
@@ -604,6 +548,7 @@ export class TransactionsService {
   }
 
   async createWithdrawal(body: CreateWithdrawalDto) {
+    if (isProductionLike()) throw new BadRequestException('Le retrait Mobile Money ou ATM n’est pas connecté. Pour un retrait cash, utilisez un code auprès d’un agent Mbongo habilité.');
     const userId = this.requireUserId(body.userId);
     const feeRule = await this.loadFeeRule('withdrawal');
     this.assertAmountWithin(body.amount, feeRule.maxAmount);
@@ -637,7 +582,7 @@ export class TransactionsService {
     }
 
     // Early UX check — atomic guard is inside $transaction via debitWallet
-    if (wallet.balance < body.amount) {
+    if (decimal(wallet.balance).lessThan(body.amount)) {
       throw new BadRequestException('Solde insuffisant');
     }
 
@@ -694,7 +639,7 @@ export class TransactionsService {
       // Re-read inside transaction for consistent snapshot before debit
       const freshWallet = await tx.wallet.findUnique({ where: { id: wallet.id } });
       if (!freshWallet) throw new NotFoundException('Wallet introuvable');
-      const updatedWallet = await this.debitWallet(tx, freshWallet, body.amount);
+      const updatedWallet = await this.debitWallet(tx, freshWallet, decimal(body.amount).plus(fee).toNumber());
 
       const transaction = await tx.transaction.update({
         where: { id: pendingTransaction.id },
@@ -725,8 +670,8 @@ export class TransactionsService {
           transactionId: transaction.id,
           entryType: 'WITHDRAW',
           direction: 'DEBIT',
-          amount: body.amount,
-          balanceBefore: wallet.balance,
+          amount: decimal(body.amount).plus(fee).toNumber(),
+          balanceBefore: freshWallet.balance,
           balanceAfter: updatedWallet.balance,
           description: `${channel} - ${reference}`,
           metadata: JSON.stringify({
@@ -746,9 +691,9 @@ export class TransactionsService {
     const withdrawUser = await this.prisma.user.findUnique({ where: { id: userId }, select: { phone: true, fcmToken: true } });
     const wdTitle = 'Retrait effectué';
     const wdBody = `Retrait de ${body.amount.toLocaleString()} CDF traité avec succès.`;
-    this.inbox.push(userId, 'DEBIT', wdTitle, wdBody, { txId: confirmedWithdrawal.id, amount: body.amount, channel: body.channel }).catch(() => undefined);
+    await this.inbox.push(userId, 'DEBIT', wdTitle, wdBody, { txId: confirmedWithdrawal.id, amount: body.amount, channel: body.channel }).catch(() => undefined);
     if (withdrawUser?.fcmToken) {
-      this.fcm.send({ token: withdrawUser.fcmToken, title: wdTitle, body: wdBody, data: { type: 'WITHDRAWAL_SUCCESS', txId: confirmedWithdrawal.id } }).catch(() => {});
+      await this.fcm.send({ token: withdrawUser.fcmToken, title: wdTitle, body: wdBody, data: { type: 'WITHDRAWAL_SUCCESS', txId: confirmedWithdrawal.id } }).catch(() => {});
     }
     if (withdrawUser?.phone) {
       this.sms.send(withdrawUser.phone, `MBONGO: -${body.amount.toLocaleString()} CDF retrait effectue. Ref ${confirmedWithdrawal.reference}`).catch(() => {});
@@ -778,10 +723,10 @@ export class TransactionsService {
     if (txResult.status === 'SUCCESS') {
       const airtimeTitle = 'Recharge effectuée';
       const airtimeBody = `Recharge ${body.operatorName} de ${body.amount.toLocaleString()} CDF traitée.`;
-      this.inbox.push(userId, 'DEBIT', airtimeTitle, airtimeBody, { txId: txResult.id, amount: body.amount, operator: body.operatorName }).catch(() => undefined);
+      await this.inbox.push(userId, 'DEBIT', airtimeTitle, airtimeBody, { txId: txResult.id, amount: body.amount, operator: body.operatorName }).catch(() => undefined);
       const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { phone: true, fcmToken: true } });
       if (user?.fcmToken) {
-        this.fcm.send({ token: user.fcmToken, title: airtimeTitle, body: airtimeBody, data: { type: 'AIRTIME_SUCCESS', txId: txResult.id } }).catch(() => {});
+        await this.fcm.send({ token: user.fcmToken, title: airtimeTitle, body: airtimeBody, data: { type: 'AIRTIME_SUCCESS', txId: txResult.id } }).catch(() => {});
       }
       if (user?.phone) {
         this.sms.send(user.phone, `MBONGO: Recharge ${body.operatorName} ${body.amount.toLocaleString()} CDF vers ${body.phone}.`).catch(() => {});
@@ -812,10 +757,10 @@ export class TransactionsService {
     if (txResult.status === 'SUCCESS') {
       const tvTitle = 'Abonnement TV payé';
       const tvBody = `Abonnement ${body.providerName} renouvelé avec succès.`;
-      this.inbox.push(userId, 'DEBIT', tvTitle, tvBody, { txId: txResult.id, amount: body.amount, provider: body.providerName }).catch(() => undefined);
+      await this.inbox.push(userId, 'DEBIT', tvTitle, tvBody, { txId: txResult.id, amount: body.amount, provider: body.providerName }).catch(() => undefined);
       const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { phone: true, fcmToken: true } });
       if (user?.fcmToken) {
-        this.fcm.send({ token: user.fcmToken, title: tvTitle, body: tvBody, data: { type: 'TV_PAYMENT_SUCCESS', txId: txResult.id } }).catch(() => {});
+        await this.fcm.send({ token: user.fcmToken, title: tvTitle, body: tvBody, data: { type: 'TV_PAYMENT_SUCCESS', txId: txResult.id } }).catch(() => {});
       }
       if (user?.phone) {
         this.sms.send(user.phone, `MBONGO: Abo ${body.providerName} ${body.amount.toLocaleString()} CDF confirme.`).catch(() => {});
@@ -825,24 +770,11 @@ export class TransactionsService {
   }
 
   async createMerchantPayment(body: CreateMerchantPaymentDto) {
-    const userId = this.requireUserId(body.userId);
-    const feeRule = await this.loadFeeRule('merchant');
-    return this.createExpenseMovement({
-      userId,
-      amount: body.amount,
-      feeRule,
-      transactionType: `MERCHANT:${body.method}`,
-      entryType: 'MERCHANT_PAYMENT',
-      description: `${body.merchant} - ${body.method}`,
-      idempotencyKey: this.normalizeIdempotencyKey(body.idempotencyKey),
-      metadata: {
-        merchant: body.merchant,
-        merchantId: body.merchantId ?? '',
-        method: body.method,
-        terminalLabel: body.terminalLabel ?? '',
-        location: body.location ?? '',
-      },
-    });
+    return new MerchantSettlementService(this.prisma).pay(body);
+  }
+
+  async quoteMerchantPayment(body: MerchantPaymentQuoteDto) {
+    return new MerchantSettlementService(this.prisma).quote(body);
   }
 
   async createBillPayment(body: CreateBillPaymentDto) {
@@ -868,10 +800,10 @@ export class TransactionsService {
     if (txResult.status === 'SUCCESS') {
       const billTitle = 'Paiement effectué';
       const billBody = `Paiement ${body.methodName} traité avec succès.`;
-      this.inbox.push(userId, 'DEBIT', billTitle, billBody, { txId: txResult.id, amount: body.amount, method: body.methodName }).catch(() => undefined);
+      await this.inbox.push(userId, 'DEBIT', billTitle, billBody, { txId: txResult.id, amount: body.amount, method: body.methodName }).catch(() => undefined);
       const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { phone: true, fcmToken: true } });
       if (user?.fcmToken) {
-        this.fcm.send({ token: user.fcmToken, title: billTitle, body: billBody, data: { type: 'BILL_PAYMENT_SUCCESS', txId: txResult.id } }).catch(() => {});
+        await this.fcm.send({ token: user.fcmToken, title: billTitle, body: billBody, data: { type: 'BILL_PAYMENT_SUCCESS', txId: txResult.id } }).catch(() => {});
       }
       if (user?.phone) {
         this.sms.send(user.phone, `MBONGO: Paiement ${body.methodName} ${body.amount.toLocaleString()} CDF effectue.`).catch(() => {});
@@ -910,35 +842,66 @@ export class TransactionsService {
 
   async createMoneyRequest(body: CreateMoneyRequestDto) {
     const requesterId = this.requireUserId(body.requesterId);
+    positiveAmount(body.amount);
+    const currency = body.currency ?? 'CDF';
+    balanceField(currency);
+    if (body.channel && body.channel.toLowerCase() !== 'mbongo') throw new BadRequestException('Les demandes utilisent le numéro de téléphone MBONGO du destinataire.');
     const idempotencyKey = this.normalizeIdempotencyKey(body.idempotencyKey);
-    const existing = await this.findIdempotentTransaction(requesterId, idempotencyKey);
-    if (existing) return this.serializeTransaction(existing);
 
     let targetUserId: string | undefined;
     if (body.targetId?.trim()) {
       targetUserId = body.targetId.trim();
     } else if (body.targetPhone?.trim()) {
-      const user = await this.prisma.user.findUnique({ where: { phone: body.targetPhone.trim() } });
+      const user = await this.prisma.user.findUnique({ where: { phone: body.targetPhone.trim().replace(/[\s().-]/g, '') } });
       if (user) targetUserId = user.id;
     }
 
-    const transaction = await this.prisma.transaction.create({
+    if (!targetUserId) throw new NotFoundException('Aucun compte MBONGO trouvé pour ce numéro.');
+    if (targetUserId === requesterId) throw new BadRequestException('Vous ne pouvez pas vous envoyer une demande.');
+    const recipient = await this.prisma.user.findUnique({ where: { id: targetUserId } });
+    if (!recipient || recipient.status !== 'ACTIVE') throw new BadRequestException('Le destinataire ne peut pas recevoir de demande.');
+    const requester = await this.prisma.user.findUnique({ where: { id: requesterId } });
+
+    const result = await financialTransaction(this.prisma, async tx => {
+      if (idempotencyKey) {
+        const existing = await tx.transaction.findUnique({ where: { idempotencyKey } });
+        if (existing) {
+          const metadata = this.parseJsonObject(existing.metadata);
+          if (existing.type !== 'MONEY_REQUEST' || existing.senderId !== requesterId || existing.receiverId !== targetUserId || !decimal(existing.amount).equals(body.amount) || existing.currency !== currency || metadata.reason !== (body.reason?.trim() ?? '')) throw new BadRequestException('Cette clé correspond à une autre demande');
+          return { transaction: existing, replayed: true };
+        }
+      }
+      const policy = await communityFeePolicy(tx, 'money-request', currency);
+      const fee = communityFee(body.amount, policy);
+      const transaction = await tx.transaction.create({
       data: {
+        currency,
         type: 'MONEY_REQUEST',
         status: 'PENDING',
         amount: body.amount,
-        fee: 0,
+        fee,
         idempotencyKey: idempotencyKey ?? undefined,
         senderId: requesterId,
         receiverId: targetUserId ?? undefined,
         reference: this.createReference('REQ'),
         metadata: JSON.stringify({
-          reason: body.reason ?? '',
-          channel: body.channel ?? 'Mbongo',
+          requesterName: requester?.name ?? '',
+          requesterPhone: requester?.phone ?? '',
+          targetName: recipient.name ?? '',
+          reason: body.reason?.trim() ?? '',
+          channel: 'Mbongo',
           targetPhone: body.targetPhone ?? '',
+          feePercent: policy.percentFee.toNumber(),
+          fixedFee: policy.fixedFee.toNumber(),
+          feeBearer: 'PAYER',
         }),
       },
     });
+
+      return { transaction, replayed: false };
+    }, true);
+    const transaction = result.transaction;
+    if (result.replayed) return this.serializeTransaction(transaction);
 
     if (targetUserId) {
       const [requesterUser, targetUser] = await Promise.all([
@@ -948,10 +911,10 @@ export class TransactionsService {
       const reqName = requesterUser?.name ?? 'Quelqu\'un';
       const amountFmt = body.amount.toLocaleString();
       const notifTitle = 'Demande d\'argent';
-      const notifBody = `${reqName} vous demande ${amountFmt} CDF${body.reason ? ' — ' + body.reason : ''}`;
-      this.inbox.push(targetUserId, 'MONEY_REQUEST', notifTitle, notifBody, { txId: transaction.id }).catch(() => undefined);
+      const notifBody = `${reqName} vous demande ${amountFmt} ${currency}${body.reason ? ' — ' + body.reason : ''}`;
+      await this.inbox.push(targetUserId, 'MONEY_REQUEST', notifTitle, notifBody, { txId: transaction.id }).catch(() => undefined);
       if (targetUser?.fcmToken) {
-        this.fcm.send({ token: targetUser.fcmToken, title: notifTitle, body: notifBody, data: { type: 'MONEY_REQUEST', txId: transaction.id } }).catch(() => {});
+        await this.fcm.send({ token: targetUser.fcmToken, title: notifTitle, body: notifBody, data: { type: 'MONEY_REQUEST', txId: transaction.id } }).catch(() => {});
       }
     }
 
@@ -967,44 +930,79 @@ export class TransactionsService {
       },
       orderBy: { createdAt: 'desc' },
     });
-    return transactions.map((t) => this.serializeTransaction(t));
+    return transactions.map((t) => {
+      const result = this.serializeTransaction(t);
+      return { ...result, requesterName: result.metadata.requesterName, requesterPhone: result.metadata.requesterPhone, reason: result.metadata.reason };
+    });
   }
 
-  async processApproval(transactionId: string, userId: string, action: 'approve' | 'reject') {
-    const transaction = await this.prisma.transaction.findUnique({ where: { id: transactionId } });
-    if (!transaction || transaction.receiverId !== userId || transaction.status !== 'PENDING') {
-      throw new BadRequestException('Approbation introuvable ou non autorisee');
-    }
-
-    if (action === 'reject') {
-      const updated = await this.prisma.transaction.update({
-        where: { id: transactionId },
-        data: { status: 'FAILED' },
-      });
-      return this.serializeTransaction(updated);
-    }
-
-    const senderId = transaction.senderId!;
-    const senderWallet = await this.prisma.wallet.findUnique({ where: { userId: userId } });
-    if (!senderWallet || senderWallet.balance < transaction.amount) {
-      throw new BadRequestException('Solde insuffisant');
-    }
-
-    return this.prisma.$transaction(async (tx) => {
-      await this.debitWallet(tx, senderWallet, transaction.amount);
-      const requesterWallet = await this.prisma.wallet.findUnique({ where: { userId: senderId } });
-      if (requesterWallet) {
-        await tx.wallet.update({
-          where: { id: requesterWallet.id },
-          data: { balance: { increment: transaction.amount } },
-        });
-      }
-      const updated = await tx.transaction.update({
-        where: { id: transactionId },
-        data: { status: 'SUCCESS' },
-      });
-      return this.serializeTransaction(updated);
+  async listMoneyRequests(userId: string) {
+    const rows = await this.prisma.transaction.findMany({
+      where: { type: 'MONEY_REQUEST', OR: [{ senderId: userId }, { receiverId: userId }] },
+      orderBy: { createdAt: 'desc' }, take: 100,
     });
+    return rows.map(row => ({ ...this.serializeTransaction(row), direction: row.senderId === userId ? 'SENT' : 'RECEIVED' }));
+  }
+
+  async cancelMoneyRequest(id: string, userId: string) {
+    return financialTransaction(this.prisma, async tx => {
+      const request = await tx.transaction.findUnique({ where: { id } });
+      if (!request || request.type !== 'MONEY_REQUEST' || request.senderId !== userId) throw new NotFoundException('Demande introuvable');
+      const metadata = this.parseJsonObject(request.metadata);
+      if (metadata.cancelled === true) return this.serializeTransaction(request);
+      if (request.status !== 'PENDING') throw new BadRequestException('Cette demande a déjà été traitée');
+      return this.serializeTransaction(await tx.transaction.update({ where: { id }, data: {
+        status: 'FAILED', metadata: JSON.stringify({ ...metadata, cancelled: true }),
+      } }));
+    });
+  }
+
+  async processApproval(transactionId: string, userId: string, action: 'approve' | 'reject', expectedFee?: number) {
+    if (!['approve', 'reject'].includes(action)) throw new BadRequestException('Décision invalide');
+    if (action === 'approve') await this.assertKycApproved(userId);
+    const result = await financialTransaction(this.prisma, async tx => {
+      const transaction = await tx.transaction.findUnique({ where: { id: transactionId } });
+      if (!transaction || transaction.type !== 'MONEY_REQUEST' || transaction.receiverId !== userId) {
+        throw new BadRequestException('Approbation introuvable ou non autorisee');
+      }
+      const expectedStatus = action === 'approve' ? 'SUCCESS' : 'FAILED';
+      if (transaction.status === expectedStatus) return { transaction, replayed: true };
+      if (transaction.status !== 'PENDING') throw new BadRequestException('Cette demande a déjà été traitée');
+      if (!transaction.senderId || transaction.senderId === userId) throw new BadRequestException('Demande invalide');
+      positiveAmount(Number(transaction.amount));
+      const fee = decimal(transaction.fee ?? 0);
+      if (!fee.isFinite() || fee.isNegative()) throw new BadRequestException('Frais de demande invalides');
+      if (action === 'approve' && (!fee.isZero() || expectedFee !== undefined) &&
+          (!Number.isFinite(expectedFee) || !fee.equals(expectedFee!))) throw new BadRequestException('Confirmez les frais affichés avant de payer cette demande.');
+      const totalDebit = decimal(transaction.amount).plus(fee);
+      const claim = await tx.transaction.updateMany({ where: { id: transactionId, status: 'PENDING' }, data: { status: action === 'approve' ? 'SUCCESS' : 'FAILED' } });
+      if (claim.count !== 1) throw new BadRequestException('Demande déjà traitée');
+      if (action === 'approve') {
+        const field = balanceField(transaction.currency);
+        const payer = await tx.wallet.findUnique({ where: { userId } });
+        const payee = await tx.wallet.findUnique({ where: { userId: transaction.senderId! } });
+        if (!payer || !payee) throw new NotFoundException('Portefeuille introuvable');
+        const debit = await tx.wallet.updateMany({ where: { id: payer.id, [field]: { gte: totalDebit } }, data: { [field]: { decrement: totalDebit } } });
+        if (debit.count !== 1) throw new BadRequestException('Solde insuffisant');
+        const credited = await tx.wallet.update({ where: { id: payee.id }, data: { [field]: { increment: transaction.amount } } });
+        await tx.walletLedgerEntry.createMany({ data: [
+          { walletId: payer.id, transactionId, entryType: 'MONEY_REQUEST', direction: 'DEBIT', amount: totalDebit,
+            balanceBefore: payer[field], balanceAfter: decimal(payer[field]).minus(totalDebit), metadata: JSON.stringify({ currency: transaction.currency, fee }) },
+          { walletId: payee.id, transactionId, entryType: 'MONEY_REQUEST', direction: 'CREDIT', amount: transaction.amount,
+            balanceBefore: decimal(credited[field]).minus(transaction.amount), balanceAfter: credited[field], metadata: JSON.stringify({ currency: transaction.currency }) },
+        ] });
+      }
+      return { transaction: await tx.transaction.findUniqueOrThrow({ where: { id: transactionId } }), replayed: false };
+    });
+    if (!result.replayed && action === 'approve' && result.transaction.senderId) {
+      try {
+        const text = `Votre wallet a reçu ${result.transaction.amount} ${result.transaction.currency}.`;
+        await this.inbox.push(result.transaction.senderId, 'CREDIT', 'Demande payée', text, { txId: transactionId });
+        const payee = await this.prisma.user.findUnique({ where: { id: result.transaction.senderId }, select: { fcmToken: true } });
+        if (payee?.fcmToken) await this.fcm.send({ token: payee.fcmToken, title: 'Demande payée', body: text, data: { type: 'TRANSFER_RECEIVED', txId: transactionId } });
+      } catch { this.logger.warn('Notification de demande payée indisponible ; le paiement reste confirmé'); }
+    }
+    return this.serializeTransaction(result.transaction);
   }
 
   private async resolveReceiverId(body: CreateTransferDto) {
@@ -1032,13 +1030,14 @@ export class TransactionsService {
   private async createExpenseMovement(args: {
     userId: string;
     amount: number;
-    feeRule: { maxAmount: number; fixedFee: number; percentFee: number };
+    feeRule: { maxAmount: MoneyValue; fixedFee: MoneyValue; percentFee: MoneyValue };
     transactionType: string;
     entryType: string;
     description: string;
     idempotencyKey?: string;
     metadata: Record<string, string | undefined>;
   }) {
+    if (isProductionLike()) throw new BadRequestException('Fournisseur de paiement non activé pour ce service');
     this.assertAmountWithin(args.amount, args.feeRule.maxAmount);
     const { idempotencyKey } = args;
     const existingTransaction = await this.findIdempotentTransaction(args.userId, idempotencyKey);
@@ -1054,7 +1053,7 @@ export class TransactionsService {
       throw new NotFoundException('Wallet introuvable');
     }
 
-    if (wallet.balance < args.amount) {
+    if (decimal(wallet.balance).lessThan(args.amount)) {
       throw new BadRequestException('Solde insuffisant');
     }
 
@@ -1096,7 +1095,7 @@ export class TransactionsService {
     return this.prisma.$transaction(async (tx) => {
       const freshWallet = await tx.wallet.findUnique({ where: { id: wallet.id } });
       if (!freshWallet) throw new NotFoundException('Wallet introuvable');
-      const updatedWallet = await this.debitWallet(tx, freshWallet, args.amount);
+      const updatedWallet = await this.debitWallet(tx, freshWallet, decimal(args.amount).plus(fee).toNumber());
 
       const transaction = await tx.transaction.update({
         where: { id: pendingTransaction.id },
@@ -1116,8 +1115,8 @@ export class TransactionsService {
           transactionId: transaction.id,
           entryType: args.entryType,
           direction: 'DEBIT',
-          amount: args.amount,
-          balanceBefore: wallet.balance,
+          amount: decimal(args.amount).plus(fee).toNumber(),
+          balanceBefore: freshWallet.balance,
           balanceAfter: updatedWallet.balance,
           description: args.description,
           metadata: JSON.stringify(args.metadata),
@@ -1164,12 +1163,10 @@ export class TransactionsService {
     });
   }
 
-  private assertAmountWithin(amount: number, maxAmount: number) {
-    if (!Number.isFinite(amount) || amount <= 0) {
-      throw new BadRequestException('Montant invalide');
-    }
+  private assertAmountWithin(amount: number, maxAmount: MoneyValue) {
+    positiveAmount(amount);
 
-    if (amount > maxAmount) {
+    if (decimal(amount).greaterThan(maxAmount)) {
       throw new BadRequestException(`Montant superieur au plafond autorise (${maxAmount})`);
     }
   }
@@ -1183,9 +1180,9 @@ export class TransactionsService {
     return ['CASH', 'AGENT', 'GUICHET', 'AGENT CASH'].includes(normalized);
   }
 
-  private calculateAgentCommission(amount: number, rule: { agentFixedCommission: number; agentPercentCommission: number }) {
-    const commission = rule.agentFixedCommission + amount * (rule.agentPercentCommission / 100);
-    return Number(commission.toFixed(2));
+  private calculateAgentCommission(amount: number, rule: { agentFixedCommission: MoneyValue; agentPercentCommission: MoneyValue }) {
+    if (decimal(rule.agentFixedCommission).isNegative() || decimal(rule.agentPercentCommission).isNegative()) throw new BadRequestException('Règle de commission invalide');
+    return decimal(rule.agentFixedCommission).plus(decimal(amount).times(rule.agentPercentCommission).div(100)).toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP).toNumber();
   }
 
   private async findActiveCashAgent(agentId?: string | null) {
@@ -1209,7 +1206,7 @@ export class TransactionsService {
   }
 
   private async assertAgentDailyLimit(
-    agent: { id: string; dailyCashInLimit: number; dailyCashOutLimit: number } | null,
+    agent: { id: string; dailyCashInLimit: MoneyValue; dailyCashOutLimit: MoneyValue } | null,
     operation: 'CASH_IN' | 'CASH_OUT',
     amount: number,
   ) {
@@ -1237,48 +1234,17 @@ export class TransactionsService {
     const currentVolume = aggregate._sum.amount ?? 0;
     const limit = operation === 'CASH_IN' ? agent.dailyCashInLimit : agent.dailyCashOutLimit;
 
-    if (currentVolume + amount > limit) {
+    if (decimal(currentVolume).plus(amount).greaterThan(limit)) {
       throw new BadRequestException('Plafond journalier agent depasse');
     }
   }
 
-  private async debitWallet(
-    tx: {
-      wallet: {
-        updateMany: (args: {
-          where: { id: string; balance: { gte: number } };
-          data: { balance: { decrement: number } };
-        }) => Promise<{ count: number }>;
-        findUnique: (args: { where: { id: string } }) => Promise<{ balance: number } | null>;
-      };
-    },
-    wallet: { id: string; balance: number },
-    amount: number,
-  ) {
-    const debit = await tx.wallet.updateMany({
-      where: {
-        id: wallet.id,
-        balance: { gte: amount },
-      },
-      data: {
-        balance: {
-          decrement: amount,
-        },
-      },
-    });
-
-    if (debit.count !== 1) {
-      throw new BadRequestException('Solde insuffisant');
-    }
-
-    const updatedWallet = await tx.wallet.findUnique({
-      where: { id: wallet.id },
-    });
-
-    if (!updatedWallet) {
-      throw new NotFoundException('Wallet introuvable');
-    }
-
+  private async debitWallet(tx: Prisma.TransactionClient, wallet: { id: string }, amount: number, currency = 'CDF') {
+    const field = balanceField(currency);
+    const debit = await tx.wallet.updateMany({ where: { id: wallet.id, [field]: { gte: amount } }, data: { [field]: { decrement: amount } } });
+    if (debit.count !== 1) throw new BadRequestException('Solde insuffisant');
+    const updatedWallet = await tx.wallet.findUnique({ where: { id: wallet.id } });
+    if (!updatedWallet) throw new NotFoundException('Wallet introuvable');
     return updatedWallet;
   }
 
@@ -1294,15 +1260,22 @@ export class TransactionsService {
     }
   }
 
-  private serializeTransaction(transaction: {
+  private serializeTransaction<T extends {
     metadata?: string | null;
     createdAt?: Date | string;
     updatedAt?: Date | string;
     [key: string]: unknown;
-  }) {
+  }>(transaction: T) {
+    const metadata = this.parseJsonObject(transaction.metadata);
+    delete metadata.notifyToken;
+    delete metadata.guestTokenHash;
+    delete metadata.requestHash;
+    if (transaction.type === 'PAYMENT_LINK_EXTERNAL') delete metadata.paymentUrl;
     return {
       ...transaction,
-      metadata: this.parseJsonObject(transaction.metadata),
+      amount: Number(transaction.amount),
+      fee: Number(transaction.fee ?? 0),
+      metadata,
       createdAt: this.serializeDate(transaction.createdAt),
       updatedAt: this.serializeDate(transaction.updatedAt),
     };
@@ -1327,188 +1300,98 @@ export class TransactionsService {
   }
 
   async transferWalletToAccount(userId: string, accountId: string, amount: number) {
-    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Montant invalide');
-
-    const [wallet, account] = await Promise.all([
-      this.prisma.wallet.findUnique({ where: { userId } }),
-      this.prisma.linkedBankAccount.findFirst({ where: { id: accountId, userId } }),
-    ]);
-    if (!wallet) throw new NotFoundException('Wallet introuvable');
-    if (!account) throw new NotFoundException('Compte bancaire introuvable');
-    if (wallet.balance < amount) throw new BadRequestException('Solde wallet insuffisant');
-
-    const [tx] = await this.prisma.$transaction([
-      this.prisma.transaction.create({
-        data: {
-          type: 'WALLET_TO_ACCOUNT',
-          status: 'SUCCESS',
-          amount,
-          fee: 0,
-          senderId: userId,
-          reference: this.createReference('WTA'),
-          metadata: JSON.stringify({ accountNumber: account.accountNumber, bankName: account.bankName }),
-        },
-      }),
-      this.prisma.wallet.update({ where: { userId }, data: { balance: { decrement: amount } } }),
-      this.prisma.linkedBankAccount.update({ where: { id: accountId }, data: { balance: { increment: amount } } }),
-    ]);
-    return this.serializeTransaction(tx);
+    return this.transferLinkedAccount(userId, accountId, amount, true);
   }
 
   async transferAccountToWallet(userId: string, accountId: string, amount: number) {
-    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Montant invalide');
-
-    const [wallet, account] = await Promise.all([
-      this.prisma.wallet.findUnique({ where: { userId } }),
-      this.prisma.linkedBankAccount.findFirst({ where: { id: accountId, userId } }),
-    ]);
-    if (!wallet) throw new NotFoundException('Wallet introuvable');
-    if (!account) throw new NotFoundException('Compte bancaire introuvable');
-    if (account.balance < amount) throw new BadRequestException('Solde compte insuffisant');
-
-    const [tx] = await this.prisma.$transaction([
-      this.prisma.transaction.create({
-        data: {
-          type: 'ACCOUNT_TO_WALLET',
-          status: 'SUCCESS',
-          amount,
-          fee: 0,
-          receiverId: userId,
-          reference: this.createReference('ATW'),
-          metadata: JSON.stringify({ accountNumber: account.accountNumber, bankName: account.bankName }),
-        },
-      }),
-      this.prisma.linkedBankAccount.update({ where: { id: accountId }, data: { balance: { decrement: amount } } }),
-      this.prisma.wallet.update({ where: { userId }, data: { balance: { increment: amount } } }),
-    ]);
-    return this.serializeTransaction(tx);
+    return this.transferLinkedAccount(userId, accountId, amount, false);
   }
 
-  // ── Échange de devises ────────────────────────────────────────────────────
+  private async transferLinkedAccount(userId: string, accountId: string, amount: number, toBank: boolean) {
+    if (isProductionLike()) throw new BadRequestException('Virements bancaires indisponibles : règlement non activé');
+    positiveAmount(amount);
+    await this.assertKycApproved(userId);
+    return financialTransaction(this.prisma, async db => {
+      const wallet = await db.wallet.findUnique({ where: { userId } });
+      const account = await db.linkedBankAccount.findFirst({ where: { id: accountId, userId } });
+      if (!wallet || !account) throw new NotFoundException('Compte introuvable');
+      if (account.currency !== 'CDF') throw new BadRequestException('Seuls les comptes CDF sont disponibles dans cette simulation');
+      const walletChange = await db.wallet.updateMany({ where: { userId, ...(toBank ? { balance: { gte: amount } } : {}) },
+        data: { balance: toBank ? { decrement: amount } : { increment: amount } } });
+      const accountChange = await db.linkedBankAccount.updateMany({ where: { id: accountId, userId, ...(!toBank ? { balance: { gte: amount } } : {}) },
+        data: { balance: toBank ? { increment: amount } : { decrement: amount } } });
+      if (walletChange.count !== 1 || accountChange.count !== 1) throw new BadRequestException('Solde insuffisant');
+      const movement = await db.transaction.create({ data: {
+        type: toBank ? 'WALLET_TO_ACCOUNT' : 'ACCOUNT_TO_WALLET', status: 'SUCCESS', amount, currency: 'CDF',
+        ...(toBank ? { senderId: userId } : { receiverId: userId }), reference: this.createReference(toBank ? 'WTA' : 'ATW'),
+        metadata: JSON.stringify({ accountNumber: account.accountNumber, bankName: account.bankName, simulated: true }),
+      } });
+      await db.walletLedgerEntry.create({ data: { walletId: wallet.id, transactionId: movement.id, entryType: movement.type,
+        direction: toBank ? 'DEBIT' : 'CREDIT', amount, balanceBefore: wallet.balance,
+        balanceAfter: decimal(wallet.balance).plus(toBank ? -amount : amount), metadata: JSON.stringify({ currency: 'CDF', simulated: true }) } });
+      return { ...this.serializeTransaction(movement), simulated: true };
+    });
+  }
+
   async createExchange(body: { userId?: string; fromCurrency: string; toCurrency: string; amount: number; idempotencyKey?: string }) {
     const userId = this.requireUserId(body.userId);
     const from = body.fromCurrency.trim().toUpperCase();
     const to = body.toCurrency.trim().toUpperCase();
-
-    if (from === to) throw new BadRequestException('Les devises source et cible doivent être différentes');
-
-    const [fromCur, toCur] = await Promise.all([
-      this.prisma.currency.findUnique({ where: { id: from } }),
-      this.prisma.currency.findUnique({ where: { id: to } }),
-    ]);
-
-    if (!fromCur || !toCur) throw new NotFoundException('Devise introuvable');
-    if (!fromCur.isEnabled || !toCur.isEnabled) throw new BadRequestException('Devise non disponible');
-
-    await this.assertKycApproved(userId);
-
-    const idempotencyKey = this.normalizeIdempotencyKey(body.idempotencyKey);
-    const existing = await this.findIdempotentTransaction(userId, idempotencyKey);
-    if (existing) return this.serializeTransaction(existing);
-
-    // Taux : chaque currency.rate = "unités de cette devise pour 1 USD"
-    // from → USD → to
-    const amountInUsd = body.amount / fromCur.rate;
-    const convertedAmount = Number((amountInUsd * toCur.rate).toFixed(2));
-    const appliedRate = Number((toCur.rate / fromCur.rate).toFixed(6));
-
-    // Le wallet est en CDF — le débit s'effectue en CDF
-    const cdfRate = (await this.prisma.currency.findUnique({ where: { id: 'CDF' } }))?.rate ?? 2800;
-    const cdfDebit = from === 'CDF'
-      ? body.amount
-      : Number((amountInUsd * cdfRate).toFixed(2));
-
-    const feeRule = await this.loadFeeRule('transfer');
-    const fee = this.calculateFee(cdfDebit, feeRule);
-    const totalDebit = Number((cdfDebit + fee).toFixed(2));
-
-    const wallet = await this.prisma.wallet.findUnique({ where: { userId } });
-    if (!wallet) throw new NotFoundException('Wallet introuvable');
-    if (wallet.balance < totalDebit) throw new BadRequestException('Solde insuffisant (montant + frais)');
-
-    const createdTx = await this.prisma.$transaction(async (tx) => {
-      const fresh = await tx.wallet.findUnique({ where: { id: wallet.id } });
-      if (!fresh) throw new NotFoundException('Wallet introuvable');
-      const updated = await this.debitWallet(tx, fresh, totalDebit);
-
-      const transaction = await tx.transaction.create({
-        data: {
-          type: `EXCHANGE`,
-          status: 'SUCCESS',
-          amount: body.amount,
-          fee,
-          idempotencyKey: idempotencyKey ?? undefined,
-          senderId: userId,
-          reference: this.createReference('EXC'),
-          currency: from,
-          metadata: JSON.stringify({
-            fromCurrency: from,
-            toCurrency: to,
-            fromAmount: body.amount,
-            toAmount: convertedAmount,
-            appliedRate,
-          }),
-        },
-      });
-
-      await tx.walletLedgerEntry.create({
-        data: {
-          walletId: wallet.id,
-          transactionId: transaction.id,
-          entryType: 'EXCHANGE',
-          direction: 'DEBIT',
-          amount: cdfDebit,
-          balanceBefore: fresh.balance,
-          balanceAfter: updated.balance,
-          description: `Échange ${from} → ${to}`,
-          metadata: JSON.stringify({ fromCurrency: from, toCurrency: to, convertedAmount }),
-        },
-      });
-
-      return transaction;
-    });
-
-    return {
-      ...this.serializeTransaction(createdTx),
-      convertedAmount,
-      fromCurrency: from,
-      toCurrency: to,
-      appliedRate,
-    };
+    if (!((from === 'CDF' && to === 'USD') || (from === 'USD' && to === 'CDF'))) throw new BadRequestException('Seul le change CDF/USD est disponible');
+    return new ExchangeService(this.prisma).execute(userId, body.amount, from === 'CDF' ? 'CDF_TO_USD' : 'USD_TO_CDF', body.idempotencyKey);
   }
 
-  // ── Withdrawal codes (cardless cash) ────────────────────────────────────
-
   async generateWithdrawalCode(userId: string, body: CreateWithdrawalCodeDto) {
-    const wallet = await this.prisma.wallet.findUnique({ where: { userId } });
-    if (!wallet) throw new NotFoundException('Wallet introuvable');
-    if (wallet.balance < body.amount) throw new BadRequestException('Solde insuffisant');
-
-    // Cancel any existing PENDING code for this user
-    await this.prisma.withdrawalCode.updateMany({
-      where: { userId, status: 'PENDING' },
-      data: { status: 'CANCELLED' },
-    });
-
-    const code = String(Math.floor(100000 + Math.random() * 900000));
-    const expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000); // 2 hours
-
-    const record = await this.prisma.withdrawalCode.create({
-      data: {
-        code,
-        userId,
-        amount: body.amount,
-        currency: body.currency ?? 'CDF',
-        expiresAt,
-      },
-    });
+    await this.assertKycApproved(userId);
+    if (!Number.isFinite(body.amount) || body.amount <= 0 || Math.abs(body.amount * 100 - Math.round(body.amount * 100)) > 0.000001) throw new BadRequestException('Montant invalide, deux décimales maximum');
+    if ((body.currency ?? 'CDF') === 'CDF' && body.amount < 500) throw new BadRequestException('Montant minimum : 500,00 CDF');
+    const assignedAgent = body.agentId ? await this.findActiveCashAgent(body.agentId) : null;
+    if (assignedAgent) {
+      await requireApprovedBusinessForPhone(this.prisma, assignedAgent.phone, 'AGENT');
+      if (body.recipientPhone?.trim()) throw new BadRequestException('Un retrait agent ne doit pas être envoyé à un autre destinataire');
+    }
+    const currency = body.currency ?? 'CDF';
+    const field = balanceField(currency);
+    const key = body.idempotencyKey?.trim() ? `withdrawal-code:${userId}:${body.idempotencyKey.trim()}` : undefined;
+    const result = await financialTransaction(this.prisma, async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`withdrawal-code:${userId}`}, 0))`;
+      const owner = await tx.user.findUnique({ where: { id: userId }, select: { status: true } });
+      if (owner?.status !== 'ACTIVE') throw new BadRequestException('Compte utilisateur actif obligatoire');
+      if (key) {
+        const existing = await tx.withdrawalCode.findUnique({ where: { idempotencyKey: key } });
+        if (existing) {
+          if (!existing.amount.equals(body.amount) || existing.currency !== currency || existing.assignedAgentId !== (assignedAgent?.id ?? null) ||
+              (existing.recipientPhone ?? '') !== (body.recipientPhone?.trim() ?? '') || (existing.note ?? '') !== (body.note?.trim() ?? ''))
+            throw new BadRequestException('Cette clé correspond à un autre retrait');
+          confirmCashFee(existing.fee, body.expectedFee);
+          return { record: existing, replayed: true };
+        }
+      }
+      const quote = await cashQuote(tx, 'withdrawal', body.amount, currency, true);
+      confirmCashFee(quote.fee, body.expectedFee);
+      const wallet = await tx.wallet.findUnique({ where: { userId } });
+      if (!wallet) throw new NotFoundException('Portefeuille introuvable');
+      if (decimal(wallet[field]).lessThan(quote.total)) throw new BadRequestException('Solde insuffisant pour le montant et les frais');
+      await tx.withdrawalCode.updateMany({ where: { userId, status: 'PENDING' }, data: { status: 'CANCELLED' } });
+      const record = await tx.withdrawalCode.create({ data: {
+        code: String(randomInt(100000, 1000000)), userId, amount: quote.amount, currency, fee: quote.fee,
+        agentCommissionCdf: quote.agentCommissionCdf, commissionReferenceRate: quote.referenceRate,
+        assignedAgentId: assignedAgent?.id, idempotencyKey: key, recipientPhone: body.recipientPhone?.trim(), note: body.note?.trim(),
+        expiresAt: new Date(Date.now() + 2 * 60 * 60 * 1000),
+      } });
+      return { record, replayed: false };
+    }, true);
+    const record = result.record;
+    const code = record.code;
+    if (result.replayed) return { ...record, amount: record.amount.toNumber(), fee: record.fee.toNumber(), total: record.amount.plus(record.fee).toNumber(), replayed: true,
+      agent: assignedAgent ? { id: assignedAgent.id, name: assignedAgent.name, phone: assignedAgent.phone, code: assignedAgent.code } : null };
 
     // Envoyer le code par SMS + email (non bloquant)
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: { phone: true, email: true, name: true, fcmToken: true },
     });
-    const amtFmt = `${record.amount.toLocaleString()} ${record.currency}`;
+    const amtFmt = `${Number(record.amount).toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${record.currency}`;
     const recipientPhone = body.recipientPhone?.trim();
     const hasRecipient = !!recipientPhone;
 
@@ -1522,7 +1405,7 @@ export class TransactionsService {
 
     // SMS au destinataire (si numéro fourni)
     if (hasRecipient) {
-      const recipientSmsText = `MBONGO: ${user?.name ?? 'Un utilisateur'} vous envoie ${amtFmt} en especes. Code DAB: ${code}. Valide 2h. Presentez ce code dans un DAB ou agent MBONGO.`;
+      const recipientSmsText = `MBONGO: ${user?.name ?? 'Un utilisateur'} vous envoie ${amtFmt} en especes. Code retrait: ${code}. Valide 2h. Presentez ce code a un agent MBONGO habilite.`;
       this.sms.send(recipientPhone!, recipientSmsText).catch((e: Error) => this.logger.warn(`Withdrawal code SMS (recipient) failed: ${e.message}`));
     }
 
@@ -1537,61 +1420,84 @@ export class TransactionsService {
     }
     // FCM push
     if (user?.fcmToken) {
-      this.fcm.send({ token: user.fcmToken, title: 'Code retrait généré', body: `Code ${code} — ${amtFmt} — valide 2h`, data: { type: 'WITHDRAWAL_CODE', code } }).catch(() => {});
+      await this.fcm.send({ token: user.fcmToken, title: 'Code retrait généré', body: `Code ${code} — ${amtFmt} — valide 2h`, data: { type: 'WITHDRAWAL_CODE', code } }).catch(() => {});
     }
     // Inbox notification
-    this.inbox.push(userId, 'DEBIT', 'Code retrait généré', `Code ${code} — ${amtFmt} — valide 2h${hasRecipient ? ` → ${recipientPhone}` : ''}`, { code, amount: record.amount }).catch(() => undefined);
+    await this.inbox.push(userId, 'SYSTEM', 'Code retrait généré', `Code ${code} — ${amtFmt} — valide 2h${hasRecipient ? ` → ${recipientPhone}` : ''}`, { code, amount: record.amount }).catch(() => undefined);
 
     return {
       code: record.code,
       amount: record.amount,
       currency: record.currency,
+      fee: record.fee,
+      total: record.amount.plus(record.fee),
+      status: record.status,
       expiresAt: record.expiresAt,
+      agent: assignedAgent ? { id: assignedAgent.id, name: assignedAgent.name, phone: assignedAgent.phone, code: assignedAgent.code } : null,
     };
   }
 
   async redeemWithdrawalCode(body: RedeemWithdrawalCodeDto, agentUserId: string) {
-    const record = await this.prisma.withdrawalCode.findUnique({ where: { code: body.code.trim() } });
-    if (!record) throw new NotFoundException('Code introuvable ou invalide');
-    if (record.status !== 'PENDING') throw new BadRequestException('Ce code a déjà été utilisé ou annulé');
-    if (new Date() > record.expiresAt) {
-      await this.prisma.withdrawalCode.update({ where: { id: record.id }, data: { status: 'EXPIRED' } });
-      throw new BadRequestException('Ce code a expiré');
+    await requireCashAgent(this.prisma, agentUserId);
+    return financialTransaction(this.prisma, async tx => {
+      const agent = await requireCashAgent(tx, agentUserId);
+      const record = await tx.withdrawalCode.findUnique({ where: { code: body.code.trim() } });
+      if (record?.status === 'USED' && record.usedByAgent === agent.phone && record.transactionId) {
+        const previous = await tx.transaction.findUniqueOrThrow({ where: { id: record.transactionId } });
+        return { success: true, amount: record.amount, currency: record.currency, fee: record.fee, total: record.amount.plus(record.fee),
+          agentCommission: record.agentCommissionCdf, agentCommissionCurrency: 'CDF', reference: previous.reference, replayed: true };
+      }
+      if (!record || record.status !== 'PENDING' || record.expiresAt <= new Date()) throw new BadRequestException('Code invalide, expiré ou déjà utilisé');
+      const agentKyc = await tx.kycSubmission.findFirst({ where: { userId: agentUserId }, orderBy: { createdAt: 'desc' }, select: { status: true } });
+      if (agentKyc?.status !== 'APPROVED') throw new BadRequestException('KYC agent approuvé obligatoire');
+      if (record.assignedAgentId && record.assignedAgentId !== agent.id) throw new BadRequestException('Ce retrait est réservé à un autre agent');
+      if (record.userId === agentUserId) throw new BadRequestException('Un agent ne peut pas valider son propre retrait');
+      const fee = decimal(record.fee ?? 0);
+      const commission = decimal(record.agentCommissionCdf ?? 0);
+      const total = decimal(record.amount).plus(fee);
+      if ((!fee.isZero() || body.expectedAmount !== undefined) && (!Number.isFinite(body.expectedAmount) || !decimal(record.amount).equals(body.expectedAmount!)))
+        throw new BadRequestException('Consultez et confirmez le montant à remettre au client');
+      const owner = await tx.user.findUnique({ where: { id: record.userId }, select: { status: true } });
+      const identity = await tx.kycSubmission.findFirst({ where: { userId: record.userId }, orderBy: { createdAt: 'desc' }, select: { status: true } });
+      if (owner?.status !== 'ACTIVE' || identity?.status !== 'APPROVED') throw new BadRequestException('Le compte du client et son KYC doivent être actifs au moment du retrait');
+      await assertCashLimit(tx, agent, 'WITHDRAWAL', record.amount, record.currency);
+      const field = balanceField(record.currency);
+      const claim = await tx.withdrawalCode.updateMany({ where: { id: record.id, status: 'PENDING', expiresAt: { gt: new Date() } },
+        data: { status: 'USED', usedAt: new Date(), usedByAgent: agent.phone } });
+      if (claim.count !== 1) throw new BadRequestException('Code déjà utilisé');
+      const wallet = await tx.wallet.findUnique({ where: { userId: record.userId } });
+      if (!wallet) throw new NotFoundException('Portefeuille introuvable');
+      const debit = await tx.wallet.updateMany({ where: { id: wallet.id, [field]: { gte: total.toNumber() } }, data: { [field]: { decrement: total.toNumber() } } });
+      if (debit.count !== 1) throw new BadRequestException('Solde insuffisant');
+      const reference = this.createReference('WDC');
+      const movement = await tx.transaction.create({ data: { senderId: record.userId, receiverId: agentUserId, agentId: agent.id, type: 'WITHDRAWAL', status: 'SUCCESS', amount: record.amount,
+        currency: record.currency, fee, reference, metadata: JSON.stringify({ source: 'withdrawal_code', codeId: record.id, agentPhone: agent.phone,
+          agentCommission: commission.toNumber(), agentCommissionCurrency: 'CDF', commissionReferenceRate: record.commissionReferenceRate }) } });
+      if (commission.greaterThan(0)) await tx.cashAgent.update({ where: { id: agent.id }, data: { commissionBalance: { increment: commission } } });
+      const agentWallet = await tx.wallet.findUniqueOrThrow({ where: { userId: agentUserId } });
+      const fundedAgent = await tx.wallet.update({ where: { id: agentWallet.id }, data: { [field]: { increment: record.amount } } });
+      await tx.walletLedgerEntry.create({ data: { walletId: agentWallet.id, transactionId: movement.id, entryType: 'AGENT_CASH_OUT', direction: 'CREDIT', amount: record.amount,
+        balanceBefore: agentWallet[field], balanceAfter: fundedAgent[field], metadata: JSON.stringify({ currency: record.currency }) } });
+      await tx.withdrawalCode.updateMany({ where: { id: record.id, status: 'USED' }, data: { transactionId: movement.id } });
+      await tx.walletLedgerEntry.create({ data: { walletId: wallet.id, transactionId: movement.id, entryType: 'WITHDRAWAL_CODE', direction: 'DEBIT', amount: total.toNumber(),
+        balanceBefore: wallet[field], balanceAfter: decimal(wallet[field]).minus(total), metadata: JSON.stringify({ currency: record.currency, fee: fee.toNumber() }) } });
+      return { success: true, amount: record.amount, currency: record.currency, fee, total, agentCommission: commission,
+        agentCommissionCurrency: 'CDF', reference, replayed: false };
+    });
+  }
+
+  async previewWithdrawalCode(code: string, agentUserId: string) {
+    const agent = await requireCashAgent(this.prisma, agentUserId);
+    const record = await this.prisma.withdrawalCode.findUnique({ where: { code: code.trim() } });
+    if (record?.status === 'USED' && record.usedByAgent === agent.phone && record.transactionId) {
+      const movement = await this.prisma.transaction.findUniqueOrThrow({ where: { id: record.transactionId } });
+      return { success: true, amount: record.amount, currency: record.currency, fee: record.fee, total: record.amount.plus(record.fee),
+        agentCommission: record.agentCommissionCdf, agentCommissionCurrency: 'CDF', reference: movement.reference, replayed: true };
     }
-
-    const wallet = await this.prisma.wallet.findUnique({ where: { userId: record.userId } });
-    if (!wallet || wallet.balance < record.amount) throw new BadRequestException('Solde insuffisant');
-
-    const agentUser = await this.prisma.user.findUnique({ where: { id: agentUserId }, select: { phone: true, name: true } });
-    const reference = this.createReference('WDC');
-
-    await this.prisma.$transaction([
-      this.prisma.wallet.update({
-        where: { id: wallet.id },
-        data: { balance: { decrement: record.amount } },
-      }),
-      this.prisma.transaction.create({
-        data: {
-          senderId: record.userId,
-          type: 'WITHDRAWAL',
-          status: 'SUCCESS',
-          amount: record.amount,
-          currency: record.currency,
-          reference,
-          metadata: JSON.stringify({
-            source: 'withdrawal_code',
-            code: record.code,
-            agentPhone: agentUser?.phone ?? body.agentPhone ?? '',
-          }),
-        },
-      }),
-      this.prisma.withdrawalCode.update({
-        where: { id: record.id },
-        data: { status: 'USED', usedAt: new Date(), usedByAgent: agentUser?.phone ?? body.agentPhone },
-      }),
-    ]);
-
-    return { success: true, amount: record.amount, currency: record.currency, reference };
+    if (!record || record.status !== 'PENDING' || record.expiresAt <= new Date() || record.userId === agentUserId || (record.assignedAgentId && record.assignedAgentId !== agent.id))
+      throw new BadRequestException('Code indisponible pour cet agent');
+    return { amount: record.amount, currency: record.currency, fee: record.fee, total: record.amount.plus(record.fee),
+      agentCommission: record.agentCommissionCdf, agentCommissionCurrency: 'CDF' };
   }
 
   async getMyWithdrawalCodes(userId: string) {

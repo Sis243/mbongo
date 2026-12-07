@@ -1,3 +1,5 @@
+import { decimal, exactAmount, type MoneyValue } from '../common/money';
+import { isProductionLike } from '../config/runtime-config';
 import {
   BadRequestException,
   Injectable,
@@ -24,6 +26,7 @@ export class CardsService {
   }
 
   async createVirtualCard(body: CreateVirtualCardDto, actorType = 'CLIENT', actorId = body.userId) {
+    if (isProductionLike()) throw new BadRequestException('Émetteur de cartes non activé');
     const userId = this.requireUserId(body.userId);
     await this.assertKycApproved(userId);
 
@@ -81,6 +84,7 @@ export class CardsService {
     actorType = 'CLIENT',
     actorId = body.userId,
   ) {
+    if (isProductionLike()) throw new BadRequestException('Émetteur de cartes non activé');
     const userId = this.requireUserId(body.userId);
     this.assertAmountWithin(body.amount, cardAmountLimits.topup);
     const idempotencyKey = this.normalizeIdempotencyKey(body.idempotencyKey);
@@ -126,10 +130,11 @@ export class CardsService {
       throw new NotFoundException('Wallet introuvable');
     }
 
-    if (wallet.balance < body.amount) {
+    if (decimal(wallet.balance).lessThan(body.amount)) {
       throw new BadRequestException('Solde insuffisant');
     }
 
+    if (card.currency && card.currency !== 'CDF') throw new BadRequestException('Recharge carte dans cette devise non disponible');
     const metadata = {
       cardId: card.id,
       brand: card.brand,
@@ -141,6 +146,7 @@ export class CardsService {
     const pendingTransaction = await this.prisma.transaction.create({
       data: {
         type: `CARD_TOPUP:${card.brand}`,
+        idempotencyKey: idempotencyKey ? `card:${userId}:${cardId}:${idempotencyKey}` : undefined,
         status: 'PENDING',
         amount: body.amount,
         senderId: userId,
@@ -337,9 +343,7 @@ export class CardsService {
   }
 
   private assertAmountWithin(amount: number, maxAmount: number) {
-    if (!Number.isFinite(amount) || amount <= 0) {
-      throw new BadRequestException('Montant invalide');
-    }
+    exactAmount(amount);
 
     if (amount > maxAmount) {
       throw new BadRequestException(`Montant superieur au plafond autorise (${maxAmount})`);
@@ -353,10 +357,10 @@ export class CardsService {
           where: { id: string; balance: { gte: number } };
           data: { balance: { decrement: number } };
         }) => Promise<{ count: number }>;
-        findUnique: (args: { where: { id: string } }) => Promise<{ balance: number } | null>;
+        findUnique: (args: { where: { id: string } }) => Promise<{ balance: MoneyValue } | null>;
       };
     },
-    wallet: { id: string; balance: number },
+    wallet: { id: string; balance: MoneyValue },
     amount: number,
   ) {
     const debit = await tx.wallet.updateMany({

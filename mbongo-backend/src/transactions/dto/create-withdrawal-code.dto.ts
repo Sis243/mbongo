@@ -1,8 +1,10 @@
-import { IsIn, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsIn, IsNumber, IsOptional, IsString, Min, MaxLength } from 'class-validator';
 
 export class CreateWithdrawalCodeDto {
-  @IsNumber()
-  @Min(500)
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) expectedFee?: number;
+  @IsOptional() @IsString() @MaxLength(80) idempotencyKey?: string;
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0.01)
   amount: number;
 
   @IsOptional()
@@ -17,9 +19,15 @@ export class CreateWithdrawalCodeDto {
   @IsOptional()
   @IsString()
   note?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  agentId?: string;
 }
 
 export class RedeemWithdrawalCodeDto {
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) expectedAmount?: number;
   @IsString()
   code: string;
 

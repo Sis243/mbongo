@@ -1,0 +1,194 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:is(.dark *));
+
+/* MBONGO — bleu institutionnel, surfaces neutres, contrastes jour/nuit. */
+:root {
+  --background: #F4F6F8;
+  --foreground: #18293D;
+  --card: #FFFFFF;
+  --card-foreground: #18293D;
+  --popover: #FFFFFF;
+  --popover-foreground: #18293D;
+  --primary: #174B7E;
+  --primary-foreground: #FFFFFF;
+  --secondary: #EBF0F5;
+  --secondary-foreground: #24415E;
+  --muted: #F0F3F6;
+  --muted-foreground: #5F7082;
+  --accent: #EAF0F6;
+  --accent-foreground: #174B7E;
+  --gold: #917035;
+  --gold-light: #F5F0E5;
+  --gold-foreground: #745727;
+  --destructive: #B33D3D;
+  --destructive-foreground: #FFFFFF;
+  --border: #DDE4EB;
+  --input: #CDD7E0;
+  --ring: #28669E;
+  --radius: 0.375rem;
+  --sidebar-bg: #FFFFFF;
+  --sidebar-rail: #153955;
+  --sidebar-border: #DDE4EB;
+  --brand: #174B7E;
+  --brand-strong: #11395F;
+  --soft-bg: #F4F6F8;
+  --muted-text: #5F7082;
+}
+.dark {
+  --background: #101A26;
+  --foreground: #E7EDF4;
+  --card: #172432;
+  --card-foreground: #E7EDF4;
+  --popover: #172432;
+  --popover-foreground: #E7EDF4;
+  --primary: #9BC3E5;
+  --primary-foreground: #102437;
+  --secondary: #233344;
+  --secondary-foreground: #D7E3EE;
+  --muted: #1D2D3D;
+  --muted-foreground: #A2B2C2;
+  --accent: #243A50;
+  --accent-foreground: #D7E3EE;
+  --gold: #C6AD7C;
+  --gold-light: #302D24;
+  --gold-foreground: #DCC596;
+  --destructive: #F09999;
+  --destructive-foreground: #271414;
+  --border: #2D4053;
+  --input: #3B5064;
+  --ring: #9BC3E5;
+  --sidebar-bg: #14212F;
+  --sidebar-rail: #0D1722;
+  --sidebar-border: #2D4053;
+  --brand: #9BC3E5;
+  --brand-strong: #C5DDF1;
+  --soft-bg: #1D2D3D;
+  --muted-text: #A2B2C2;
+}
+
+@theme inline {
+  --color-background:          var(--background);
+  --color-foreground:          var(--foreground);
+  --color-card:                var(--card);
+  --color-card-foreground:     var(--card-foreground);
+  --color-popover:             var(--popover);
+  --color-popover-foreground:  var(--popover-foreground);
+  --color-primary:             var(--primary);
+  --color-primary-foreground:  var(--primary-foreground);
+  --color-secondary:           var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted:               var(--muted);
+  --color-muted-foreground:    var(--muted-foreground);
+  --color-accent:              var(--accent);
+  --color-accent-foreground:   var(--accent-foreground);
+  --color-destructive:         var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border:              var(--border);
+  --color-input:               var(--input);
+  --color-ring:                var(--ring);
+  --radius-sm:   calc(var(--radius) - 2px);
+  --radius-md:   var(--radius);
+  --radius-lg:   calc(var(--radius) + 2px);
+  --font-sans:
+    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, sans-serif;
+  --font-mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+
+/* ── Base ── */
+*, *::before, *::after { box-sizing: border-box; }
+
+body {
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: 0;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+a { color: inherit; text-decoration: none; }
+
+button, input, textarea, select { font: inherit; }
+
+table  { font-size: 13px; }
+th     { font-size: 11px; letter-spacing: 0.045em; }
+td     { vertical-align: middle; }
+
+/* ── Admin shell layout ── */
+.mbongo-admin-shell {
+  min-height: 100vh;
+  background: var(--background);
+  color: var(--foreground);
+}
+
+.mbongo-content {
+  padding-left: 0;
+}
+
+@media (min-width: 1024px) {
+  .mbongo-content {
+    padding-left: 256px;
+  }
+}
+
+/* ── Sidebar ── */
+.mbongo-sidebar {
+  background: var(--sidebar-bg);
+  color: var(--foreground);
+  display: flex;
+  border-right: 1px solid var(--sidebar-border);
+}
+
+/* ── Nav links ── */
+.mbongo-nav-link {
+  color: var(--muted-text);
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border-radius: 0.375rem;
+  border: 1px solid transparent;
+  padding: 0.375rem 0.5rem;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 0.15s, color 0.15s, border-color 0.15s;
+}
+
+.mbongo-nav-link:hover {
+  background: var(--accent);
+  color: var(--brand-strong);
+}
+
+.mbongo-nav-link.active {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--primary);
+  font-weight: 600;
+}
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 3px; }
+button:not(:disabled), summary { cursor: pointer; }
+button:disabled { cursor: wait; }
+.mbongo-admin-shell .font-black { font-weight: 600; }
+.mbongo-admin-shell .shadow-sm, .mbongo-admin-shell .shadow-md { box-shadow: none; }
+.mbongo-admin-shell table { font-variant-numeric: tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+}
+
+/* ── Dark mode overrides pour classes Tailwind hardcodées ── */
+.dark .bg-white             { background-color: var(--card) !important; }
+.dark .bg-slate-50,
+.dark .bg-slate-100         { background-color: var(--muted) !important; }
+.dark .text-slate-950,
+.dark .text-slate-900,
+.dark .text-slate-800,
+.dark .text-slate-700       { color: var(--foreground) !important; }
+.dark .text-slate-600,
+.dark .text-slate-500,
+.dark .text-slate-400       { color: var(--muted-foreground) !important; }
+.dark .border-slate-200,
+.dark .border-slate-100     { border-color: var(--border) !important; }

@@ -2,6 +2,10 @@ import { IsEmail, IsNotEmpty, IsOptional, IsString, Length, Matches } from 'clas
 
 export class CreateUserDto {
   @IsString()
+  @Matches(/^[0-9]{6}$/)
+  otpCode?: string;
+
+  @IsString()
   @IsNotEmpty()
   name: string;
 

@@ -1,6 +1,10 @@
+import '../widgets/common/cadeco_brand.dart';
 import 'package:flutter/material.dart';
+import 'forgot_pin_screen.dart';
+import 'register_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/storage/app_storage.dart';
+import '../core/api/dio_client.dart';
 import '../core/theme/app_colors.dart';
 import '../core/utils/phone_validator.dart';
 import '../core/theme/mbongo_theme.dart';
@@ -8,9 +12,9 @@ import '../features/auth/presentation/auth_notifier.dart';
 import '../services/auth_service.dart';
 import '../services/biometric_service.dart';
 import '../widgets/common/mbongo_money_particles.dart';
-import 'forgot_pin_screen.dart';
 import 'login_phone_screen.dart';
-import 'register_screen.dart';
+import '../features/toll/data/toll_api.dart';
+import 'toll/toll_screen.dart';
 
 class LoginScreen extends ConsumerStatefulWidget {
   const LoginScreen({super.key});
@@ -25,6 +29,7 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
 
   bool hidePin = true;
   bool loading = false;
+  bool initializing = true;
 
   // Biometric state
   bool bioAvailable = false;
@@ -41,13 +46,28 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _init() async {
+    final toll = ref.read(tollApiProvider);
+    try {
+      await toll.restore();
+      if (toll.hasSession) {
+        await toll.call('auth/me');
+        if (!mounted) return;
+        await _openToll(toll);
+      }
+    } catch (_) {
+      // A revoked or unavailable session never grants access to the workspace.
+    }
+    if (!mounted) return;
+    setState(() => initializing = false);
     final storage = AppStorage();
     final lastPhone = await storage.getLastPhone();
     final bioEnabledPref = await AuthService.isBiometricEnabled();
     final bioOk = await BiometricService.canCheck();
     final creds = await storage.getBioCredentials();
-    final hasBioCreds = creds.phone != null && creds.phone!.isNotEmpty &&
-        creds.pin != null && creds.pin!.isNotEmpty;
+    final hasBioCreds = creds.phone != null &&
+        creds.phone!.isNotEmpty &&
+        creds.pin != null &&
+        creds.pin!.isNotEmpty;
     final label = await BiometricService.securityLabel();
 
     if (!mounted) return;
@@ -76,9 +96,9 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
     setState(() => loading = true);
     try {
       await ref.read(authProvider.notifier).login(
-        phone: creds.phone!,
-        pin: creds.pin!,
-      );
+            phone: creds.phone!,
+            pin: creds.pin!,
+          );
     } catch (_) {
       if (!mounted) return;
       // Credentials may have changed — clear bio and show PIN form
@@ -96,23 +116,70 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Future<void> _loginWithPin() async {
+    if (loading || initializing) return;
     final phone = PhoneValidator.normalize(phoneCtrl.text);
-    final pin = pinCtrl.text.trim();
-    if (pin.isEmpty) { _toast('Entrez votre code PIN.'); return; }
+    final pin = pinCtrl.text;
+    if (pin.isEmpty) {
+      _toast('Entrez votre mot de passe ou code PIN.');
+      return;
+    }
     final phoneError = PhoneValidator.errorMessage(phone);
-    if (phoneError != null) { _toast(phoneError); return; }
+    if (phoneError != null) {
+      _toast(phoneError);
+      return;
+    }
 
     setState(() => loading = true);
     try {
-      await ref.read(authProvider.notifier).login(phone: phone, pin: pin);
+      // Each space uses its own server credentials and authorization checks.
+      if (!RegExp(r'^\d{4,8}$').hasMatch(pin)) {
+        final toll = ref.read(tollApiProvider);
+        await toll.login(phone, pin);
+        pinCtrl.clear();
+        if (!mounted) return;
+        await _openToll(toll);
+        return;
+      }
+      try {
+        await ref.read(authProvider.notifier).login(phone: phone, pin: pin);
+      } on ApiException catch (e) {
+        if (e.statusCode != 401) rethrow;
+        final toll = ref.read(tollApiProvider);
+        try {
+          await toll.login(phone, pin);
+        } on TollApiFailure catch (operatorError) {
+          if (operatorError.status == 401) throw e;
+          rethrow;
+        }
+        pinCtrl.clear();
+        if (!mounted) return;
+        await _openToll(toll);
+        return;
+      }
       await AppStorage().saveLastPhone(phone);
       if (!mounted) return;
-      _maybeOfferBiometric(phone, pin);
+      if (ref.read(authProvider).valueOrNull?.mustChangePin != true) {
+        _maybeOfferBiometric(phone, pin);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => loading = false);
-      _toast('Numéro ou code PIN incorrect.');
+      _toast(e is TollApiFailure ? e.message : 'Numéro ou code PIN incorrect.');
+    } finally {
+      if (mounted) setState(() => loading = false);
     }
+  }
+
+  Future<void> _openToll(TollApi api) async {
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (ctx) => TollScreen(
+          api: api,
+          onSignedOut: () => Navigator.of(ctx).pop(),
+        ),
+      ),
+    );
   }
 
   Future<void> _maybeOfferBiometric(String phone, String pin) async {
@@ -130,7 +197,11 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           children: [
             Icon(Icons.fingerprint_rounded, color: AppColors.gold, size: 26),
             const SizedBox(width: 10),
-            const Text('Connexion rapide', style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w900, fontSize: 17)),
+            const Text('Connexion rapide',
+                style: TextStyle(
+                    color: AppColors.text,
+                    fontWeight: FontWeight.w900,
+                    fontSize: 17)),
           ],
         ),
         content: Text(
@@ -138,8 +209,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           style: const TextStyle(color: AppColors.textSoft, fontSize: 14),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Pas maintenant')),
-          ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Activer')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Pas maintenant')),
+          ElevatedButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Activer')),
         ],
       ),
     );
@@ -193,6 +268,8 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               padding: const EdgeInsets.fromLTRB(20, 28, 20, 32),
               children: [
                 _buildHero(palette),
+                const SizedBox(height: 12),
+                const Center(child: CadecoBrand(width: 164)),
                 const SizedBox(height: 24),
                 if (bioEnabled && !showPinFallback)
                   _buildBiometricPanel(palette)
@@ -248,9 +325,18 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('MBONGO', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900, letterSpacing: 1.5)),
+                Text('MBONGO',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 22,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: 1.5)),
                 SizedBox(height: 4),
-                Text('Accédez à votre compte', style: TextStyle(color: Colors.white70, fontSize: 13, fontWeight: FontWeight.w600)),
+                Text('Accédez à votre compte',
+                    style: TextStyle(
+                        color: Colors.white70,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600)),
               ],
             ),
           ),
@@ -267,7 +353,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.border),
         boxShadow: [
-          BoxShadow(color: palette.glow.withValues(alpha: 0.14), blurRadius: 20, offset: const Offset(0, 8)),
+          BoxShadow(
+              color: palette.glow.withValues(alpha: 0.14),
+              blurRadius: 20,
+              offset: const Offset(0, 8)),
         ],
       ),
       child: Column(
@@ -280,25 +369,33 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
                 color: palette.glow.withValues(alpha: 0.12),
-                border: Border.all(color: palette.accent.withValues(alpha: 0.5), width: 2),
+                border: Border.all(
+                    color: palette.accent.withValues(alpha: 0.5), width: 2),
               ),
               child: loading
                   ? const Padding(
                       padding: EdgeInsets.all(24),
                       child: CircularProgressIndicator(strokeWidth: 2.5),
                     )
-                  : Icon(Icons.fingerprint_rounded, size: 52, color: palette.accent),
+                  : Icon(Icons.fingerprint_rounded,
+                      size: 52, color: palette.accent),
             ),
           ),
           const SizedBox(height: 16),
           Text(
             bioLabel,
-            style: TextStyle(color: palette.accent, fontSize: 15, fontWeight: FontWeight.w800),
+            style: TextStyle(
+                color: palette.accent,
+                fontSize: 15,
+                fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 6),
           const Text(
             'Appuyez pour vous identifier',
-            style: TextStyle(color: AppColors.textSoft, fontSize: 13, fontWeight: FontWeight.w600),
+            style: TextStyle(
+                color: AppColors.textSoft,
+                fontSize: 13,
+                fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 22),
           TextButton.icon(
@@ -320,7 +417,10 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
         borderRadius: BorderRadius.circular(20),
         border: Border.all(color: AppColors.border),
         boxShadow: [
-          BoxShadow(color: palette.glow.withValues(alpha: 0.14), blurRadius: 20, offset: const Offset(0, 8)),
+          BoxShadow(
+              color: palette.glow.withValues(alpha: 0.14),
+              blurRadius: 20,
+              offset: const Offset(0, 8)),
         ],
       ),
       child: Column(
@@ -331,11 +431,17 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
               const Expanded(
                 child: Text(
                   'Connexion',
-                  style: TextStyle(color: AppColors.text, fontSize: 20, fontWeight: FontWeight.w900),
+                  style: TextStyle(
+                      color: AppColors.text,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w900),
                 ),
               ),
               TextButton(
-                onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LoginPhoneScreen())),
+                onPressed: () => Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                        builder: (_) => const LoginPhoneScreen())),
                 child: const Text('Code SMS'),
               ),
             ],
@@ -354,14 +460,16 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           TextField(
             controller: pinCtrl,
             obscureText: hidePin,
-            keyboardType: TextInputType.number,
+            keyboardType: TextInputType.visiblePassword,
             onSubmitted: (_) => _loginWithPin(),
             decoration: InputDecoration(
-              labelText: 'Code PIN',
+              labelText: 'Mot de passe ou code PIN',
               prefixIcon: const Icon(Icons.lock_outline_rounded),
               suffixIcon: IconButton(
                 onPressed: () => setState(() => hidePin = !hidePin),
-                icon: Icon(hidePin ? Icons.visibility_off_rounded : Icons.visibility_rounded),
+                icon: Icon(hidePin
+                    ? Icons.visibility_off_rounded
+                    : Icons.visibility_rounded),
               ),
             ),
           ),
@@ -369,9 +477,12 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
           SizedBox(
             width: double.infinity,
             child: ElevatedButton(
-              onPressed: loading ? null : _loginWithPin,
+              onPressed: loading || initializing ? null : _loginWithPin,
               child: loading
-                  ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.4))
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2.4))
                   : const Text('Se connecter'),
             ),
           ),
@@ -392,24 +503,19 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
   }
 
   Widget _buildFooter() {
-    return Column(
-      children: [
-        TextButton(
+    return Column(children: [
+      TextButton(
           onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => ForgotPinScreen(initialPhone: phoneCtrl.text.trim())),
-          ),
-          child: const Text('Code PIN oublié ?'),
-        ),
-        const SizedBox(height: 4),
-        TextButton(
-          onPressed: () => Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => const RegisterScreen()),
-          ),
-          child: const Text("Pas encore de compte ? S'inscrire"),
-        ),
-      ],
-    );
+              context,
+              MaterialPageRoute(
+                  builder: (_) =>
+                      ForgotPinScreen(initialPhone: phoneCtrl.text.trim()))),
+          child: const Text('Code PIN oublié ?')),
+      const SizedBox(height: 4),
+      TextButton(
+          onPressed: () => Navigator.push(context,
+              MaterialPageRoute(builder: (_) => const RegisterScreen())),
+          child: const Text("Pas encore de compte ? S'inscrire")),
+    ]);
   }
 }

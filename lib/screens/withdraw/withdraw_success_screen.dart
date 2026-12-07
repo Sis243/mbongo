@@ -145,7 +145,7 @@ class WithdrawSuccessScreen extends StatelessWidget {
                           _row("Mode", mode),
                           _row("Reference", reference),
                           if (phone.trim().isNotEmpty) _row("Telephone", phone),
-                          if (agentName.trim().isNotEmpty) _row("Guichet", agentName),
+                          if (agentName.trim().isNotEmpty) _row("Agent", agentName),
                         ],
                       ),
                     ),

@@ -4,6 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../features/wallet/data/wallet_repository.dart';
+import '../../features/wallet/presentation/wallet_notifier.dart';
+import '../../core/utils/money.dart';
+import '../request_money/money_request_history_screen.dart';
 import '../../widgets/common/mbongo_money_particles.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
 
@@ -32,7 +35,8 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
       _error = null;
     });
     try {
-      final list = await ref.read(walletRepositoryProvider).fetchPendingApprovals();
+      final list =
+          await ref.read(walletRepositoryProvider).fetchPendingApprovals();
       if (!mounted) return;
       setState(() {
         _approvals = list;
@@ -48,34 +52,62 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
   }
 
   Future<void> _approve(String id) async {
+    if (_processing.contains(id)) return;
     setState(() => _processing.add(id));
     try {
-      await ref.read(walletRepositoryProvider).approveRequest(id);
+      final item = _approvals.firstWhere((a) => a['id']?.toString() == id);
+      final confirm = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+                title: const Text('Payer cette demande ?'),
+                content: Text(
+                    'Montant reçu par ${item["requesterName"] ?? item["requesterPhone"] ?? "le demandeur"} : ${Money.format(item["amount"] as num, item["currency"]?.toString() ?? "CDF")}\n'
+                    'Frais : ${Money.format((item["fee"] as num?) ?? 0, item["currency"]?.toString() ?? "CDF")}\n'
+                    'Total débité : ${Money.format((item["amount"] as num) + ((item["fee"] as num?) ?? 0), item["currency"]?.toString() ?? "CDF")}'),
+                actions: [
+                  TextButton(
+                      onPressed: () => Navigator.pop(ctx, false),
+                      child: const Text('Annuler')),
+                  FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Confirmer le paiement'))
+                ],
+              ));
+      if (confirm != true || !mounted) return;
+      await ref.read(walletRepositoryProvider).approveRequest(id, expectedFee: ((item['fee'] as num?) ?? 0).toDouble());
+      ref.read(walletProvider.notifier).refresh();
       if (!mounted) return;
       setState(() {
         final idx = _approvals.indexWhere((a) => a['id']?.toString() == id);
-        if (idx != -1) _approvals[idx] = {..._approvals[idx], 'status': 'SUCCESS'};
+        if (idx != -1) {
+          _approvals[idx] = {..._approvals[idx], 'status': 'SUCCESS'};
+        }
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString())));
     } finally {
       if (mounted) setState(() => _processing.remove(id));
     }
   }
 
   Future<void> _reject(String id) async {
+    if (_processing.contains(id)) return;
     setState(() => _processing.add(id));
     try {
       await ref.read(walletRepositoryProvider).rejectRequest(id);
       if (!mounted) return;
       setState(() {
         final idx = _approvals.indexWhere((a) => a['id']?.toString() == id);
-        if (idx != -1) _approvals[idx] = {..._approvals[idx], 'status': 'FAILED'};
+        if (idx != -1) {
+          _approvals[idx] = {..._approvals[idx], 'status': 'FAILED'};
+        }
       });
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.toString())));
     } finally {
       if (mounted) setState(() => _processing.remove(id));
     }
@@ -121,11 +153,20 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
                           padding: const EdgeInsets.all(16),
                           children: [
                             _header(palette),
+                            TextButton.icon(
+                                onPressed: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                        builder: (_) =>
+                                            const MoneyRequestHistoryScreen())),
+                                icon: const Icon(Icons.history),
+                                label: const Text('Historique des demandes')),
                             const SizedBox(height: 18),
                             if (_approvals.isEmpty)
                               _buildEmpty(palette)
                             else
-                              ..._approvals.map((item) => _buildCard(item, palette)),
+                              ..._approvals
+                                  .map((item) => _buildCard(item, palette)),
                           ],
                         ),
                       ),
@@ -154,7 +195,8 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
               onPressed: _load,
               icon: const Icon(Icons.refresh),
               label: const Text('Reessayer'),
-              style: ElevatedButton.styleFrom(backgroundColor: palette.accentStrong),
+              style: ElevatedButton.styleFrom(
+                  backgroundColor: palette.accentStrong),
             ),
           ],
         ),
@@ -201,7 +243,9 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
 
     final amount = ((item['amount'] ?? 0) as num).toDouble();
     final currency = item['currency']?.toString() ?? 'CDF';
-    final requester = item['senderPhone']?.toString() ??
+    final fee = (item['fee'] as num?) ?? 0;
+    final requester = item['requesterName']?.toString() ??
+        item['senderPhone']?.toString() ??
         item['requesterPhone']?.toString() ??
         item['senderId']?.toString() ??
         'Inconnu';
@@ -213,11 +257,11 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
     Color statusColor;
     switch (status) {
       case 'SUCCESS':
-        statusLabel = 'APPROUVE';
+        statusLabel = 'PAYÉE';
         statusColor = AppColors.green;
         break;
       case 'FAILED':
-        statusLabel = 'REJETE';
+        statusLabel = 'REFUSÉE';
         statusColor = AppColors.red;
         break;
       default:
@@ -286,34 +330,45 @@ class _ApprovalsScreenState extends ConsumerState<ApprovalsScreen> {
               const Expanded(
                 child: Text(
                   'Montant',
-                  style: TextStyle(color: AppColors.darkMuted, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                      color: AppColors.darkMuted, fontWeight: FontWeight.w700),
                 ),
               ),
               Text(
                 '$currency ${amount.toStringAsFixed(2)}',
-                style: const TextStyle(color: AppColors.darkText, fontWeight: FontWeight.w800),
+                style: const TextStyle(
+                    color: AppColors.darkText, fontWeight: FontWeight.w800),
               ),
             ],
           ),
+          Text(
+              'Frais : ${Money.format(fee, currency)} · Total débité : ${Money.format(amount + fee, currency)}',
+              style: const TextStyle(color: AppColors.darkMuted, fontSize: 12)),
           const SizedBox(height: 10),
           Row(
             children: [
               const Expanded(
                 child: Text(
                   'Statut',
-                  style: TextStyle(color: AppColors.darkMuted, fontWeight: FontWeight.w700),
+                  style: TextStyle(
+                      color: AppColors.darkMuted, fontWeight: FontWeight.w700),
                 ),
               ),
               Text(
                 statusLabel,
-                style: TextStyle(color: statusColor, fontWeight: FontWeight.w900),
+                style:
+                    TextStyle(color: statusColor, fontWeight: FontWeight.w900),
               ),
             ],
           ),
           if (isPending) ...[
             const SizedBox(height: 16),
             isProcessing
-                ? const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)))
+                ? const Center(
+                    child: SizedBox(
+                        width: 24,
+                        height: 24,
+                        child: CircularProgressIndicator(strokeWidth: 2)))
                 : Row(
                     children: [
                       Expanded(

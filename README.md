@@ -1,6 +1,14 @@
-# mbongo
+# MBONGO
 
-A new Flutter project.
+Application Flutter, API NestJS/Prisma (`mbongo-backend/`) et administration Next.js (`mbongo-admin/`). Les trois composants sont inclus dans ce dépôt.
+
+- [Serveur et base de données](mbongo-backend/README.md)
+- [Administration](mbongo-admin/README.md)
+- [Site de téléchargement](landing/README.md)
+
+Version mobile actuelle : **1.0.18+20**. Les espaces agent et marchand s'ouvrent selon les habilitations validées par le serveur.
+
+Les clés API, fichiers d'environnement réels, pièces KYC, exports de comptes et clés de signature restent hors du dépôt. Configurer les services externes dans l'environnement de déploiement ; publier le code ne rétablit pas une clé SMS absente.
 
 ## Getting Started
 

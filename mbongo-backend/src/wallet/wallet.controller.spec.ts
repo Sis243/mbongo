@@ -1,3 +1,4 @@
+import { PrismaService } from '../prisma/prisma.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { WalletController } from './wallet.controller';
 import { WalletService } from './wallet.service';
@@ -9,6 +10,7 @@ describe('WalletController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [WalletController],
       providers: [
+        { provide: PrismaService, useValue: {} },
         {
           provide: WalletService,
           useValue: {

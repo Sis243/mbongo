@@ -855,7 +855,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
           ),
           const SizedBox(height: 4),
           Text(
-            value.toStringAsFixed(0),
+            value.toStringAsFixed(2),
             style: TextStyle(
               color: color,
               fontSize: 17,
@@ -981,7 +981,7 @@ class _TransactionsScreenState extends ConsumerState<TransactionsScreen> {
                     ),
                   ),
                   Text(
-                    item.value.toStringAsFixed(0),
+                    item.value.toStringAsFixed(2),
                     style: const TextStyle(
                       color: AppColors.gold,
                       fontWeight: FontWeight.w900,

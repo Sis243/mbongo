@@ -1,13 +1,31 @@
+import { publicTransactionMetadata } from '../common/public-transaction-metadata';
+import { paymentLinkAddress } from '../payment-links/payment-link-address';
+import { PaymentLinksService } from '../payment-links/payment-links.service';
+import { AdminCreatePaymentLinkDto, ClosePaymentLinkDto } from '../payment-links/payment-link.dto';
+import { decimal, exactNonNegativeAmount, exactPercentage, exactRate, type MoneyValue } from '../common/money';
+import type { Prisma } from '@prisma/client';
+import { requireApprovedBusinessForPhone } from '../common/business-access';
+import { sameAccountPhone } from '../common/same-account-phone';
+import { nextCashAgentCode } from '../common/cash-agent-code';
+import { FEE_COVERAGE } from '../common/fee-coverage';
+import { hashAdminPassword, verifyAdminPassword, validAdminPassword } from '../admin-auth/admin-password';
+import { sumKnownAmounts, ledgerDenomination } from '../common/currency-display';
+import { balanceField, positiveAmount } from '../common/financial-transaction';
+import { financialTransaction } from '../common/financial-transaction';
 import { BadRequestException, Inject, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
-import { randomBytes } from 'crypto';
+import { randomBytes, randomInt } from 'crypto';
+import { CreateClientDto } from './dto/create-client.dto';
 import * as bcrypt from 'bcrypt';
 import { CardsService } from '../cards/cards.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { EXCHANGE_RATES_KEY, ExchangeRates, readExchangeRates, referenceCurrency, validateExchangeRates } from '../exchange/exchange-rates';
 import { FcmService } from '../notifications/fcm.service';
 import { BrevoEmailService } from '../common/brevo-email.service';
 import { InboxService } from '../inbox/inbox.service';
 import type { AdminJwtPayload } from '../admin-auth/admin-auth.types';
 import type { SmsAdapter } from '../sms/sms-adapter.interface';
+
+const kycReviewDocumentSelect = { id: true, side: true, fileMimeType: true, reviewStatus: true, reviewedBy: true, reviewedAt: true, reviewReason: true } as const;
 
 type ChannelMode = 'sandbox' | 'live';
 type ChannelHealth = 'healthy' | 'warning' | 'offline';
@@ -66,6 +84,7 @@ interface TopupAdminVirtualCardPayload {
 interface ReviewKycPayload {
   status: 'APPROVED' | 'REJECTED';
   rejectionReason?: string;
+  rejectedDocumentIds?: string[];
   userType?: 'CLIENT' | 'AGENT' | 'MERCHANT';
 }
 
@@ -81,7 +100,7 @@ interface UpdateTransactionStatusPayload {
 
 interface UpsertCashAgentPayload {
   id?: string;
-  code: string;
+  code?: string;
   name: string;
   phone?: string;
   location?: string;
@@ -228,8 +247,10 @@ export class BackofficeService {
       }),
     ]);
 
-    const totalBalance = wallets.reduce((sum, wallet) => sum + wallet.balance, 0);
-    const cardsBalance = virtualCards.reduce((sum, card) => sum + card.balance, 0);
+    const totalBalance = sumKnownAmounts(wallets.map(wallet => wallet.balance));
+    const totalBalanceUSD = sumKnownAmounts(wallets.map(wallet => wallet.usdBalance));
+    const cardsBalance = sumKnownAmounts(virtualCards.filter(card => card.currency === 'CDF').map(card => card.balance));
+    const cardsBalanceUSD = sumKnownAmounts(virtualCards.filter(card => card.currency === 'USD').map(card => card.balance));
     const enabledChannels = channels.filter((channel) => channel.enabled).length;
     const liveChannels = channels.filter((channel) => channel.mode === 'live').length;
 
@@ -256,8 +277,9 @@ export class BackofficeService {
         { id: 'channels', label: 'Canaux actifs', value: enabledChannels, accent: 'green' },
         {
           id: 'liquidity',
-          label: 'Liquidité',
-          value: Number(totalBalance.toFixed(2)),
+          label: 'Avoirs utilisateurs CDF',
+          value: totalBalance,
+          currency: 'CDF',
           accent: 'blue',
         },
         { id: 'cards', label: 'Cartes virtuelles', value: virtualCards.length, accent: 'cyan' },
@@ -296,8 +318,14 @@ export class BackofficeService {
 
       summary: {
         totalUsers: users.length,
-        totalBalance: Number(totalBalance.toFixed(2)),
-        cardsBalance: Number(cardsBalance.toFixed(2)),
+        totalBalance,
+        totalBalanceCurrency: 'CDF',
+        totalBalanceCDF: totalBalance,
+        totalBalanceUSD,
+        balances: [{ currency: 'CDF', balance: totalBalance }, { currency: 'USD', balance: totalBalanceUSD }],
+        cardsBalance,
+        cardsBalanceCurrency: 'CDF',
+        cardsBalances: [{ currency: 'CDF', balance: cardsBalance }, { currency: 'USD', balance: cardsBalanceUSD }],
         virtualCards: virtualCards.length,
         blockedCards: virtualCards.filter((card) => card.status !== 'ACTIVE').length,
         ledgerEntries: ledgerEntries.length,
@@ -309,6 +337,7 @@ export class BackofficeService {
 
       ledgerEntries: ledgerEntries.map((entry) => ({
         id: entry.id,
+        ...ledgerDenomination(entry),
         entryType: entry.entryType,
         direction: entry.direction,
         amount: entry.amount,
@@ -503,22 +532,38 @@ export class BackofficeService {
     });
     if (!user) throw new NotFoundException('Utilisateur introuvable');
 
-    const tempPin = Math.floor(1000 + Math.random() * 9000).toString();
+    const tempPin = String(randomInt(100000, 1000000));
     const pinHash = await bcrypt.hash(tempPin, 10);
 
-    await this.prisma.user.update({ where: { id: userId }, data: { pinHash } });
-
-    await this.prisma.auditLog.create({
+    await this.prisma.$transaction(async tx => {
+    await tx.user.update({ where: { id: userId }, data: { pinHash, mustChangePin: true } });
+    await tx.userSession.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: new Date() } });
+    await tx.auditLog.create({
       data: {
         action: 'USER_PIN_RESET',
         entityType: 'User',
         entityId: userId,
-        actorUserId: admin.sub,
-        metadata: JSON.stringify({ userId, name: user.name }),
+        metadata: JSON.stringify({ adminId: admin.sub, userId, name: user.name }),
       },
+    });
     });
 
     return { tempPin, message: `PIN de ${user.name} réinitialisé. Communiquez le code temporaire à l'utilisateur.` };
+  }
+
+  async createClient(body: CreateClientDto, admin: AdminJwtPayload) {
+    const tempPin = String(randomInt(100000, 1000000));
+    const pinHash = await bcrypt.hash(tempPin, 10);
+    return this.prisma.$transaction(async tx => {
+      if (await tx.user.findUnique({ where: { phone: body.phone } })) throw new BadRequestException('Ce numéro possède déjà un compte.');
+      const user = await tx.user.create({ data: {
+        name: body.name, phone: body.phone, email: body.email ?? null, pinHash, mustChangePin: true,
+        wallet: { create: { balance: 0, usdBalance: 0 } }, kycSubmissions: { create: { status: 'DRAFT' } },
+      }, select: { id: true, name: true, phone: true } });
+      await tx.auditLog.create({ data: { action: 'USER_CREATED', entityType: 'User', entityId: user.id,
+        metadata: JSON.stringify({ adminId: admin.sub, phone: user.phone }) } });
+      return { user, tempPin, message: 'Communiquez ce PIN initial au titulaire. Il devra le modifier à la première connexion.' };
+    });
   }
 
   async getUserTransactions(userId: string) {
@@ -527,7 +572,7 @@ export class BackofficeService {
       orderBy: { createdAt: 'desc' },
       take: 50,
     });
-    return txs;
+    return txs.map(transaction => ({...transaction, metadata: JSON.stringify(publicTransactionMetadata(this.parseJsonObject(transaction.metadata), transaction.type))}));
   }
 
   async forceApproveKyc(
@@ -535,85 +580,24 @@ export class BackofficeService {
     body: { userType?: 'CLIENT' | 'AGENT' | 'MERCHANT'; documentType?: string },
     admin: AdminJwtPayload,
   ) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      select: { id: true, name: true, phone: true, email: true, fcmToken: true },
-    });
-    if (!user) throw new NotFoundException('Utilisateur introuvable');
-
-    // Annuler tout dossier SUBMITTED existant avant de créer le nouveau
-    await this.prisma.kycSubmission.updateMany({
+    if (body.userType && body.userType !== 'CLIENT') {
+      throw new BadRequestException('Le KYC valide uniquement le compte client. Utilisez le dossier professionnel pour les accès agent ou marchand.');
+    }
+    // Keep the legacy route compatible, but never fabricate an approved file
+    // or bypass the current reviewer's verification of each required document.
+    const submission = await this.prisma.kycSubmission.findFirst({
       where: { userId, status: 'SUBMITTED' },
-      data: { status: 'DRAFT' },
+      orderBy: { createdAt: 'desc' },
+      select: { id: true },
     });
-
-    const userType = body.userType ?? 'CLIENT';
-
-    const submission = await this.prisma.$transaction(async (tx) => {
-      const now = new Date();
-      const created = await tx.kycSubmission.create({
-        data: {
-          userId,
-          status: 'APPROVED',
-          documentType: body.documentType?.trim() || 'Approbation manuelle',
-          submittedAt: now,
-          reviewedAt: now,
-          reviewedBy: admin.sub,
-        },
-      });
-
-      if (userType === 'AGENT') {
-        const existing = await tx.cashAgent.findFirst({ where: { phone: user.phone } });
-        if (!existing) {
-          const code = `AGT-${user.phone.replace(/^0+/, '').slice(0, 9)}`;
-          await tx.cashAgent.create({ data: { code, name: user.name, phone: user.phone } });
-        }
-      } else if (userType === 'MERCHANT') {
-        const existing = await tx.merchant.findFirst({ where: { phone: user.phone } });
-        if (!existing) {
-          await tx.merchant.create({ data: { name: user.name, phone: user.phone } });
-        }
-      }
-
-      await tx.auditLog.create({
-        data: {
-          action: 'KYC_APPROVED',
-          entityType: 'KycSubmission',
-          entityId: created.id,
-          metadata: JSON.stringify({
-            adminId: admin.sub,
-            adminPhone: admin.phone,
-            userId,
-            userPhone: user.phone,
-            method: 'force_approve',
-            userType,
-          }),
-        },
-      });
-
-      return created;
-    });
-
-    if (user.fcmToken) {
-      this.fcm.send({
-        token: user.fcmToken,
-        title: 'Compte vérifié ✓',
-        body: 'Votre identité a été vérifiée. Votre compte MBONGO est maintenant actif.',
-        data: { type: 'KYC_REVIEW', status: 'APPROVED', submissionId: submission.id },
-      }).catch(() => {});
-    }
-
-    if (user.email && this.brevoEmail) {
-      this.brevoEmail.sendKycStatusEmail(user.email, user.name, 'APPROVED').catch(() => {});
-    }
-
-    return submission;
+    if (!submission) throw new BadRequestException('Aucun dossier KYC soumis. Un dossier complet et vérifié est requis.');
+    return this.reviewKycSubmission(submission.id, { status: 'APPROVED' }, admin);
   }
 
-  async listKycSubmissions(page?: number, limit?: number) {
+  async listKycSubmissions(page?: number, limit?: number, reviewerId?: string) {
     // fileUrl exclu de la liste pour éviter les base64 volumineux — l'admin
     // preview passe par un endpoint dédié ou via l'URL Firebase directe.
-    const docSelect = { select: { id: true, side: true, fileMimeType: true, fileUrl: true } };
+    const docSelect = { select: kycReviewDocumentSelect };
     const userSelect = { select: { id: true, name: true, phone: true } };
 
     if (page !== undefined && limit !== undefined) {
@@ -627,16 +611,16 @@ export class BackofficeService {
         }),
         this.prisma.kycSubmission.count(),
       ]);
-      return { data: this.sanitizeKycList(data), total, page, limit, totalPages: Math.ceil(total / limit) };
+      return { data: this.sanitizeKycList(data, reviewerId), total, page, limit, totalPages: Math.ceil(total / limit) };
     }
     const data = await this.prisma.kycSubmission.findMany({
       orderBy: { createdAt: 'desc' },
       include: { documents: docSelect, user: userSelect },
     });
-    return this.sanitizeKycList(data);
+    return this.sanitizeKycList(data, reviewerId);
   }
 
-  async getKycSubmission(id: string) {
+  async getKycSubmission(id: string, reviewerId?: string) {
     const submission = await this.prisma.kycSubmission.findUnique({
       where: { id },
       include: {
@@ -645,155 +629,91 @@ export class BackofficeService {
       },
     });
     if (!submission) throw new NotFoundException('Soumission KYC introuvable');
-    return submission;
+    return { ...submission, documents: submission.documents.map(doc => ({ ...doc, verifiedForReviewer: doc.reviewStatus === 'VERIFIED' && doc.reviewedBy === reviewerId })) };
   }
 
-  private sanitizeKycList(submissions: any[]) {
+  private sanitizeKycList(submissions: any[], reviewerId?: string) {
     return submissions.map((s) => ({
       ...s,
       documents: (s.documents ?? []).map((d: any) => ({
         ...d,
+        verifiedForReviewer: d.reviewStatus === 'VERIFIED' && d.reviewedBy === reviewerId,
         // Tronquer les data: URLs (base64) — remplacer par un placeholder
-        fileUrl: d.fileUrl?.startsWith('data:') ? `[base64:${d.fileMimeType ?? 'file'}]` : d.fileUrl,
+        fileUrl: '[base64:protected]',
       })),
     }));
   }
 
+  async getKycDocument(submissionId: string, documentId: string, reviewerId: string) {
+    const doc = await this.prisma.kycDocument.findFirst({ where: { id: documentId, submissionId } });
+    if (!doc) throw new NotFoundException('Pièce introuvable dans ce dossier');
+    return { ...doc, verifiedForReviewer: doc.reviewStatus === 'VERIFIED' && doc.reviewedBy === reviewerId };
+  }
+
+  async markKycDocument(submissionId: string, documentId: string, status: string, reason: string | undefined, admin: AdminJwtPayload) {
+    if (!['VERIFIED', 'REJECTED'].includes(status)) throw new BadRequestException('Vérification invalide');
+    if (status === 'REJECTED' && (!reason?.trim() || reason.trim().length < 10 || reason.length > 500)) throw new BadRequestException('Décrivez précisément ce qui doit être corrigé pour cette pièce');
+    return financialTransaction(this.prisma, async tx => {
+      const submission = await tx.kycSubmission.findUnique({ where: { id: submissionId }, include: { user: { select: { phone: true } } } });
+      if (!submission || submission.status !== 'SUBMITTED') throw new BadRequestException('Dossier non ouvert à la vérification');
+      if (sameAccountPhone(submission.user.phone, admin.phone)) throw new BadRequestException('La vérification de son propre dossier est interdite');
+      const document = await tx.kycDocument.findFirst({ where: { id: documentId, submissionId } });
+      if (!document) throw new NotFoundException('Pièce introuvable dans ce dossier');
+      await tx.kycSubmission.update({ where: { id: submissionId }, data: { updatedAt: new Date() } });
+      const updated = await tx.kycDocument.update({ where: { id: documentId }, data: { reviewStatus: status, reviewedBy: admin.sub, reviewedAt: new Date(), reviewReason: status === 'REJECTED' ? reason!.trim() : null } });
+      await tx.auditLog.create({ data: { action: 'KYC_DOCUMENT_REVIEWED', entityType: 'KycDocument', entityId: documentId, metadata: JSON.stringify({ adminId: admin.sub, submissionId, status, reason: updated.reviewReason }) } });
+      const { fileUrl: _file, ...metadata } = updated;
+      return { ...metadata, verifiedForReviewer: status === 'VERIFIED' };
+    });
+  }
+
   async reviewKycSubmission(id: string, body: ReviewKycPayload, admin: AdminJwtPayload) {
-    const submission = await this.prisma.kycSubmission.findUnique({
-      where: { id },
-      include: {
-        user: {
-          select: {
-            id: true,
-            name: true,
-            phone: true,
-            email: true,
-          },
-        },
-      },
-    });
-
-    if (!submission) {
-      throw new NotFoundException('Soumission KYC introuvable');
-    }
-
-    if (submission.status === 'APPROVED') {
-      throw new BadRequestException('Ce dossier KYC est déjà approuvé');
-    }
-
-    if (body.status === 'REJECTED' && !body.rejectionReason?.trim()) {
-      throw new BadRequestException('Motif de rejet obligatoire');
-    }
-
-    const reviewed = await this.prisma.$transaction(async (tx) => {
-      const reviewedSubmission = await tx.kycSubmission.update({
-        where: { id },
-        data: {
-          status: body.status,
-          rejectionReason: body.status === 'REJECTED' ? body.rejectionReason?.trim() : null,
-          reviewedAt: new Date(),
-          reviewedBy: admin.sub,
-        },
-        include: {
-          documents: {
-            select: { id: true, side: true, fileMimeType: true, fileUrl: true },
-          },
-          user: {
-            select: {
-              id: true,
-              name: true,
-              phone: true,
-              email: true,
-              fcmToken: true,
-            },
-          },
-        },
-      });
-
-      // Assigner le rôle agent ou marchand si demandé lors de l'approbation
+    if (body.userType && body.userType !== 'CLIENT') throw new BadRequestException('Le KYC valide uniquement le compte client. Utilisez le dossier professionnel pour les accès agent ou marchand.');
+    if (body.status === 'REJECTED' && (!body.rejectionReason?.trim() || body.rejectionReason.trim().length < 10 || !body.rejectedDocumentIds?.length)) throw new BadRequestException('Sélectionnez les pièces à corriger et précisez le motif du rejet');
+    const sideLabel: Record<string,string> = { FRONT: 'Pièce d’identité recto', BACK: 'Pièce d’identité verso', SELFIE: 'Selfie', PROOF: 'Justificatif' };
+    const reviewed = await financialTransaction(this.prisma, async tx => {
+      const submission = await tx.kycSubmission.findUnique({ where: { id }, include: { user: true, documents: { select: kycReviewDocumentSelect } } });
+      if (!submission) throw new NotFoundException('Soumission KYC introuvable');
+      if (sameAccountPhone(submission.user.phone, admin.phone)) throw new BadRequestException('La validation de son propre dossier est interdite');
+      if (submission.status === 'APPROVED') throw new BadRequestException('Ce dossier KYC est déjà approuvé');
+      if (submission.status !== 'SUBMITTED') throw new BadRequestException('Seul un dossier soumis peut être traité');
+      let rejectionReason: string | null = null;
       if (body.status === 'APPROVED') {
-        const userPhone = submission.user.phone;
-        const userName = submission.user.name;
-
-        if (body.userType === 'AGENT') {
-          const existing = await tx.cashAgent.findFirst({ where: { phone: userPhone } });
-          if (!existing) {
-            const code = `AGT-${userPhone.replace(/^0+/, '').slice(0, 9)}`;
-            await tx.cashAgent.create({
-              data: { code, name: userName, phone: userPhone },
-            });
-          }
-        } else if (body.userType === 'MERCHANT') {
-          const existing = await tx.merchant.findFirst({ where: { phone: userPhone } });
-          if (!existing) {
-            await tx.merchant.create({
-              data: { name: userName, phone: userPhone },
-            });
-          }
+        const requiredSides = submission.documentType?.toLowerCase().includes('passeport') || submission.documentType?.toLowerCase().includes('passport') ? ['FRONT','SELFIE'] : ['FRONT','BACK','SELFIE'];
+        if (!requiredSides.every(side => submission.documents.some(doc => doc.side === side))) throw new BadRequestException('Pièce d’identité complète et selfie obligatoires pour approuver le KYC');
+        if (!submission.documents.length || !submission.documents.every(doc => doc.reviewStatus === 'VERIFIED' && doc.reviewedBy === admin.sub)) throw new BadRequestException('Vérifiez et marquez chaque pièce, y compris le selfie, avant l’approbation');
+      } else {
+        const ids = [...new Set(body.rejectedDocumentIds!)];
+        if (ids.some(docId => !submission.documents.some(doc => doc.id === docId))) throw new BadRequestException('Pièce à corriger inconnue dans ce dossier');
+        const causes: string[] = [];
+        for (const docId of ids) {
+          const doc = submission.documents.find(item => item.id === docId)!;
+          const cause = doc.reviewStatus === 'REJECTED' && doc.reviewedBy === admin.sub && doc.reviewReason ? doc.reviewReason : body.rejectionReason!.trim();
+          causes.push(`${sideLabel[doc.side] ?? doc.side} : ${cause}`);
+          await tx.kycDocument.update({ where: { id: docId }, data: { reviewStatus: 'REJECTED', reviewReason: cause, reviewedBy: admin.sub, reviewedAt: new Date() } });
         }
+        rejectionReason = causes.join('\n');
       }
-
-      await tx.auditLog.create({
-        data: {
-          action: body.status === 'APPROVED' ? 'KYC_APPROVED' : 'KYC_REJECTED',
-          entityType: 'KycSubmission',
-          entityId: reviewedSubmission.id,
-          metadata: JSON.stringify({
-            adminId: admin.sub,
-            adminPhone: admin.phone,
-            userId: submission.userId,
-            userPhone: submission.user.phone,
-            previousStatus: submission.status,
-            nextStatus: body.status,
-            rejectionReason: reviewedSubmission.rejectionReason,
-            userType: body.userType ?? 'CLIENT',
-          }),
-        },
-      });
-
-      return reviewedSubmission;
+      const reviewedSubmission = await tx.kycSubmission.update({ where: { id }, data: { status: body.status, rejectionReason, reviewedAt: new Date(), reviewedBy: admin.sub }, include: { documents: { select: kycReviewDocumentSelect }, user: { select: { id: true, name: true, phone: true, email: true, fcmToken: true } } } });
+      await tx.auditLog.create({ data: { action: body.status === 'APPROVED' ? 'KYC_APPROVED' : 'KYC_REJECTED', entityType: 'KycSubmission', entityId: id, metadata: JSON.stringify({ adminId: admin.sub, userId: submission.userId, previousStatus: submission.status, nextStatus: body.status, rejectionReason, rejectedDocumentIds: body.rejectedDocumentIds ?? [], userType: 'CLIENT' }) } });
+      await tx.userInboxItem.create({ data: { userId: submission.userId, type: body.status === 'APPROVED' ? 'KYC_APPROVED' : 'KYC_REJECTED',
+        title: body.status === 'APPROVED' ? 'Identité vérifiée' : 'Corrections nécessaires pour votre KYC',
+        body: body.status === 'APPROVED' ? 'Votre identité a été vérifiée. Votre compte reste client.' : rejectionReason!,
+        data: JSON.stringify({ submissionId: id, status: body.status }) } });
+      return { ...reviewedSubmission, documents: reviewedSubmission.documents.map(doc => ({ ...doc, fileUrl: '[base64:protected]', verifiedForReviewer: doc.reviewStatus === 'VERIFIED' && doc.reviewedBy === admin.sub })) };
     });
+    body = { ...body, rejectionReason: reviewed.rejectionReason ?? undefined };
 
-    const user = reviewed.user as { id: string; name: string; phone: string; email?: string | null; fcmToken?: string | null };
-    const isApproved = body.status === 'APPROVED';
-
-    const kycTitle = isApproved ? 'Compte vérifié ✓' : 'Vérification KYC';
-    const kycBody = isApproved
-      ? 'Votre identité a été vérifiée. Votre compte MBONGO est maintenant actif.'
-      : `Votre dossier KYC a été rejeté. Motif : ${body.rejectionReason ?? "voir l'application"}.`;
-
-    this.inbox
-      .push(user.id, isApproved ? 'KYC_APPROVED' : 'KYC_REJECTED', kycTitle, kycBody, {
-        submissionId: reviewed.id,
-        status: body.status,
-      })
-      .catch(() => undefined);
-
-    // Push notification FCM (non bloquant)
-    if (user?.fcmToken) {
-      this.fcm.send({
-        token: user.fcmToken,
-        title: kycTitle,
-        body: kycBody,
-        data: { type: 'KYC_REVIEW', status: body.status, submissionId: reviewed.id },
-      }).catch(() => {});
-    }
-
-    // Email Brevo (non bloquant)
-    if (user?.email && this.brevoEmail) {
-      this.brevoEmail
-        .sendKycStatusEmail(user.email, user.name, body.status, body.rejectionReason)
-        .catch((err: Error) => this.logger.warn(`KYC email failed: ${err.message}`));
-    }
-
-    // SMS Brevo (non bloquant)
-    if (user?.phone && this.sms) {
-      const kycSms = isApproved
-        ? `MBONGO: Votre identite a ete verifiee. Votre compte est maintenant actif.`
-        : `MBONGO: Votre dossier KYC a ete rejete. Motif: ${body.rejectionReason ?? 'voir application'}.`;
-      this.sms.send(user.phone, kycSms).catch(() => {});
-    }
+    const user = reviewed.user;
+    const approved = body.status === 'APPROVED';
+    const title = approved ? 'Identité vérifiée' : 'KYC : pièces à corriger';
+    const cause = reviewed.rejectionReason ?? '';
+    const text = approved ? 'Votre identité a été vérifiée. Votre compte reste client.' : cause.slice(0, 600);
+    const deliveries: Promise<unknown>[] = [];
+    if (user.fcmToken) deliveries.push(this.fcm.send({ token: user.fcmToken, title, body: text, data: { type: approved ? 'KYC_APPROVED' : 'KYC_REJECTED', status: body.status, submissionId: reviewed.id } }));
+    if (user.email && this.brevoEmail) deliveries.push(this.brevoEmail.sendKycStatusEmail(user.email, user.name, body.status, cause));
+    if (user.phone && this.sms) deliveries.push(this.sms.send(user.phone, approved ? 'MBONGO : identité vérifiée. Compte client actif.' : `MBONGO : KYC à corriger. ${cause.slice(0, 500)} Détail complet dans l’application.`));
+    await Promise.allSettled(deliveries);
 
     return reviewed;
   }
@@ -836,6 +756,10 @@ export class BackofficeService {
     return logs.map(mapLog);
   }
 
+  private publicAdmin(admin: { id: string; phone: string; email: string | null; isActive: boolean; totpEnabled: boolean; createdAt: Date; roles: unknown }) {
+    return { id: admin.id, phone: admin.phone, email: admin.email, isActive: admin.isActive, totpEnabled: admin.totpEnabled, createdAt: admin.createdAt, roles: admin.roles };
+  }
+
   async getAdminAccessSnapshot() {
     const [admins, roles, permissions] = await Promise.all([
       this.prisma.adminUser.findMany({
@@ -873,14 +797,14 @@ export class BackofficeService {
     ]);
 
     return {
-      admins: admins.map(({ pinHash: _pinHash, ...admin }) => ({
-        ...admin,
+      admins: admins.map((admin) => ({
+        ...this.publicAdmin(admin),
         roles: admin.roles.map((adminRole) => ({
           id: adminRole.role.id,
           name: adminRole.role.name,
           description: adminRole.role.description,
           permissions: adminRole.role.permissions.map(
-            (rolePermission) => rolePermission.permission.name,
+            (rolePermission) => ({ id: rolePermission.permission.id, name: rolePermission.permission.name }),
           ),
         })),
       })),
@@ -958,8 +882,7 @@ export class BackofficeService {
       return adminUser;
     });
 
-    const { pinHash: _pinHash, ...safeAdmin } = created;
-    return safeAdmin;
+    return this.publicAdmin(created);
   }
 
   async updateAdminStatus(
@@ -1008,8 +931,7 @@ export class BackofficeService {
       return adminUser;
     });
 
-    const { pinHash: _pinHash, ...safeAdmin } = updated;
-    return safeAdmin;
+    return this.publicAdmin(updated);
   }
 
   async updateAdminRoles(id: string, body: UpdateAdminRolesPayload, admin: AdminJwtPayload) {
@@ -1067,8 +989,7 @@ export class BackofficeService {
       return adminUser;
     });
 
-    const { pinHash: _pinHash, ...safeAdmin } = updated;
-    return safeAdmin;
+    return this.publicAdmin(updated);
   }
 
   async upsertAdminRole(body: UpsertAdminRolePayload, admin: AdminJwtPayload) {
@@ -1272,14 +1193,15 @@ export class BackofficeService {
         this.prisma.walletLedgerEntry.findMany({ orderBy: { createdAt: 'desc' }, skip, take: limit, include }),
         this.prisma.walletLedgerEntry.count(),
       ]);
-      return { data, total, page, limit, totalPages: Math.ceil(total / limit) };
+      return { data: data.map(entry => ({ ...entry, ...ledgerDenomination(entry) })), total, page, limit, totalPages: Math.ceil(total / limit) };
     }
 
-    return this.prisma.walletLedgerEntry.findMany({
+    const entries = await this.prisma.walletLedgerEntry.findMany({
       orderBy: { createdAt: 'desc' },
       take: 200,
       include,
     });
+    return entries.map(entry => ({ ...entry, ...ledgerDenomination(entry) }));
   }
 
   async listTransactions(page?: number, limit?: number) {
@@ -1424,15 +1346,15 @@ export class BackofficeService {
         phone: agent.phone,
         location: agent.location,
         status: agent.status,
-        dailyCashInLimit: agent.dailyCashInLimit,
-        dailyCashOutLimit: agent.dailyCashOutLimit,
-        commissionBalance: agent.commissionBalance,
+        dailyCashInLimit: Number(agent.dailyCashInLimit),
+        dailyCashOutLimit: Number(agent.dailyCashOutLimit),
+        commissionBalance: Number(agent.commissionBalance),
         commissionEarned: 0,
         commissionPayouts: agent.commissionPayouts.map((payout) => ({
           id: payout.id,
-          amount: payout.amount,
-          previousBalance: payout.previousBalance,
-          nextBalance: payout.nextBalance,
+          amount: Number(payout.amount),
+          previousBalance: Number(payout.previousBalance),
+          nextBalance: Number(payout.nextBalance),
           reference: payout.reference,
           note: payout.note,
           paidByAdminId: payout.paidByAdminId,
@@ -1470,9 +1392,9 @@ export class BackofficeService {
       };
 
       current.operations += 1;
-      current.cashIn += operation.type === 'CASH_IN' ? operation.amount : 0;
-      current.cashOut += operation.type === 'CASH_OUT' ? operation.amount : 0;
-      current.commissionEarned += operation.agentCommission;
+      current.cashIn = decimal(current.cashIn).plus(operation.type === 'CASH_IN' ? operation.amount : 0).toNumber();
+      current.cashOut = decimal(current.cashOut).plus(operation.type === 'CASH_OUT' ? operation.amount : 0).toNumber();
+      current.commissionEarned = decimal(current.commissionEarned).plus(operation.agentCommission).toNumber();
       current.pending += operation.status === 'PENDING' ? 1 : 0;
       current.failed += operation.status === 'FAILED' || operation.status === 'REVERSED' ? 1 : 0;
       current.lastOperationAt =
@@ -1493,23 +1415,11 @@ export class BackofficeService {
         activeAgents: cashAgents.filter((agent) => agent.status === 'ACTIVE').length,
         registeredAgents: cashAgents.length,
         operations: operations.length,
-        cashIn: operations.reduce(
-          (sum, operation) => sum + (operation.type === 'CASH_IN' ? operation.amount : 0),
-          0,
-        ),
-        cashOut: operations.reduce(
-          (sum, operation) => sum + (operation.type === 'CASH_OUT' ? operation.amount : 0),
-          0,
-        ),
+        cashIn: sumKnownAmounts(operations.filter(operation => operation.type === 'CASH_IN').map(operation => operation.amount)),
+        cashOut: sumKnownAmounts(operations.filter(operation => operation.type === 'CASH_OUT').map(operation => operation.amount)),
         pending: operations.filter((operation) => operation.status === 'PENDING').length,
-        commissionEarned: operations.reduce(
-          (sum, operation) => sum + operation.agentCommission,
-          0,
-        ),
-        commissionBalance: cashAgents.reduce(
-          (sum, agent) => sum + agent.commissionBalance,
-          0,
-        ),
+        commissionEarned: sumKnownAmounts(operations.map(operation => operation.agentCommission)),
+        commissionBalance: sumKnownAmounts(cashAgents.map(agent => agent.commissionBalance)),
       },
       agents,
       operations,
@@ -1534,7 +1444,7 @@ export class BackofficeService {
       },
     });
 
-    const low = agents.filter((a) => a.commissionBalance < threshold);
+    const low = agents.filter((a) => decimal(a.commissionBalance).lessThan(threshold));
     return {
       threshold,
       totalAgents: agents.length,
@@ -1550,34 +1460,31 @@ export class BackofficeService {
         dailyCashInLimit: a.dailyCashInLimit,
         dailyCashOutLimit: a.dailyCashOutLimit,
         totalTransactions: a._count.transactions,
-        alert: a.commissionBalance < threshold,
+        alert: decimal(a.commissionBalance).lessThan(threshold),
       })),
     };
   }
 
   async upsertCashAgent(body: UpsertCashAgentPayload, admin: AdminJwtPayload) {
-    const code = body.code.trim().toUpperCase();
     const name = body.name.trim();
-    const phone = body.phone?.trim() || null;
     const location = body.location?.trim() || null;
+    if (!name) throw new BadRequestException('Nom agent obligatoire');
 
-    if (!code || !name) {
-      throw new BadRequestException('Code et nom agent obligatoires');
+    for (const limit of [body.dailyCashInLimit, body.dailyCashOutLimit]) {
+      if (limit !== undefined) exactNonNegativeAmount(limit);
     }
 
-    if ((body.dailyCashInLimit ?? 0) < 0 || (body.dailyCashOutLimit ?? 0) < 0) {
-      throw new BadRequestException('Plafond agent invalide');
-    }
-
-    const duplicate = await this.prisma.cashAgent.findUnique({
-      where: { code },
-    });
-
-    if (duplicate && duplicate.id !== body.id) {
-      throw new BadRequestException('Code agent deja utilise');
-    }
-
-    const agent = await this.prisma.$transaction(async (tx) => {
+    const agent = await financialTransaction(this.prisma, async (tx) => {
+      const current = body.id ? await tx.cashAgent.findUnique({ where: { id: body.id } }) : null;
+      if (body.id && !current) throw new NotFoundException('Fiche agent introuvable');
+      const phone = body.phone === undefined ? current?.phone ?? null : body.phone.trim() || null;
+      if (phone) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`cash-agent-phone:${phone}`}, 0))`;
+        const duplicate = await tx.cashAgent.findFirst({ where: { phone, ...(body.id ? { id: { not: body.id }, status: 'ACTIVE' } : {}) } });
+        if (duplicate && (!body.id || (body.status ?? current?.status) === 'ACTIVE')) throw new BadRequestException('Une fiche agent porte déjà ce numéro. Modifiez la fiche existante au lieu de créer un doublon.');
+      }
+      if ((body.status ?? current?.status ?? 'SUSPENDED') === 'ACTIVE') await requireApprovedBusinessForPhone(tx, phone, 'AGENT');
+      const code = current?.code ?? await nextCashAgentCode(tx);
       const saved = body.id
         ? await tx.cashAgent.update({
             where: { id: body.id },
@@ -1597,7 +1504,7 @@ export class BackofficeService {
               name,
               phone,
               location,
-              status: body.status ?? 'ACTIVE',
+              status: body.status ?? 'SUSPENDED',
               dailyCashInLimit: body.dailyCashInLimit ?? 5_000_000,
               dailyCashOutLimit: body.dailyCashOutLimit ?? 5_000_000,
             },
@@ -1637,7 +1544,15 @@ export class BackofficeService {
       throw new NotFoundException('Agent cash introuvable');
     }
 
-    const agent = await this.prisma.$transaction(async (tx) => {
+    if (body.status === 'ACTIVE') await requireApprovedBusinessForPhone(this.prisma, existing.phone, 'AGENT');
+
+    const agent = await financialTransaction(this.prisma, async (tx) => {
+      if (body.status === 'ACTIVE' && existing.phone) {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${`cash-agent-phone:${existing.phone}`}, 0))`;
+        const duplicate = await tx.cashAgent.findFirst({ where: { phone: existing.phone, status: 'ACTIVE', id: { not: id } } });
+        if (duplicate) throw new BadRequestException('Une autre fiche agent est déjà active pour ce numéro.');
+        await requireApprovedBusinessForPhone(tx, existing.phone, 'AGENT');
+      }
       const updated = await tx.cashAgent.update({
         where: { id },
         data: { status: body.status },
@@ -1672,21 +1587,19 @@ export class BackofficeService {
     const reference = body.reference?.trim() || null;
     const note = body.note?.trim() || null;
 
-    const existing = await this.prisma.cashAgent.findUnique({
-      where: { id },
-    });
-
-    if (!existing) {
-      throw new NotFoundException('Agent cash introuvable');
-    }
-
-    const amount = Number(existing.commissionBalance.toFixed(2));
-
-    if (amount <= 0) {
-      throw new BadRequestException('Aucune commission agent a payer');
-    }
-
-    return this.prisma.$transaction(async (tx) => {
+    return financialTransaction(this.prisma, async (tx) => {
+      // Serialize settlement and commission accrual on the agent row. Reading
+      // the balance before opening the transaction could pay it twice or erase
+      // commissions earned in the meantime.
+      const existing = await tx.cashAgent.findUnique({ where: { id } });
+      if (!existing) throw new NotFoundException('Agent cash introuvable');
+      const amount = decimal(existing.commissionBalance);
+      if (!amount.isFinite() || amount.lessThanOrEqualTo(0)) throw new BadRequestException('Aucune commission agent a payer');
+      const claim = await tx.cashAgent.updateMany({
+        where: { id, commissionBalance: existing.commissionBalance },
+        data: { commissionBalance: { decrement: amount } },
+      });
+      if (claim.count !== 1) throw new BadRequestException('Solde de commissions modifié : actualisez avant de confirmer');
       const payout = await tx.cashAgentCommissionPayout.create({
         data: {
           agentId: existing.id,
@@ -1699,10 +1612,7 @@ export class BackofficeService {
         },
       });
 
-      const agent = await tx.cashAgent.update({
-        where: { id },
-        data: { commissionBalance: 0 },
-      });
+      const agent = await tx.cashAgent.findUniqueOrThrow({ where: { id } });
 
       await tx.auditLog.create({
         data: {
@@ -1966,6 +1876,13 @@ export class BackofficeService {
       throw new NotFoundException('Transaction introuvable');
     }
 
+    if (transaction.type === 'MERCHANT_PAY') throw new BadRequestException('Utilisez un remboursement marchand dédié pour préserver le reçu et les deux comptes.');
+    if (['MONEY_REQUEST', 'TONTINE_PAYOUT', 'PAYMENT_LINK', 'PAYMENT_LINK_EXTERNAL'].includes(transaction.type)) throw new BadRequestException('Un remboursement dédié est requis pour préserver le cycle, les deux comptes et les commissions.');
+    const cashMetadata = this.parseJsonObject(transaction.metadata);
+    if (cashMetadata.source === 'withdrawal_code' || cashMetadata.feeMode === 'ADDED_TO_DEPOSIT') {
+      throw new BadRequestException('Une régularisation dédiée est requise pour préserver le règlement, le code et les commissions agents.');
+    }
+
     if (body.status === 'FAILED') {
       if (transaction.status !== 'PENDING') {
         throw new BadRequestException('Seules les transactions en attente peuvent etre echouees');
@@ -2027,10 +1944,10 @@ export class BackofficeService {
         const reverseDirection = entry.direction === 'CREDIT' ? 'DEBIT' : 'CREDIT';
         const balanceAfter =
           reverseDirection === 'CREDIT'
-            ? wallet.balance + entry.amount
-            : wallet.balance - entry.amount;
+            ? decimal(wallet.balance).plus(entry.amount)
+            : decimal(wallet.balance).minus(entry.amount);
 
-        if (balanceAfter < 0) {
+        if (decimal(balanceAfter).lessThan(0)) {
           throw new BadRequestException('Solde insuffisant pour renverser la transaction');
         }
 
@@ -2099,7 +2016,7 @@ export class BackofficeService {
         select: { fcmToken: true },
       });
       if (sender?.fcmToken) {
-        this.fcm.send({
+        await this.fcm.send({
           token: sender.fcmToken,
           title: 'Transaction remboursée',
           body: `Votre transaction de ${transaction.amount} ${transaction.currency} a été remboursée.`,
@@ -2113,7 +2030,7 @@ export class BackofficeService {
         select: { fcmToken: true },
       });
       if (receiver?.fcmToken) {
-        this.fcm.send({
+        await this.fcm.send({
           token: receiver.fcmToken,
           title: 'Transaction remboursée',
           body: `Une transaction de ${transaction.amount} ${transaction.currency} vous concernant a été remboursée.`,
@@ -2126,6 +2043,7 @@ export class BackofficeService {
   }
 
   async listCurrencies() {
+    const rates = await readExchangeRates(this.prisma);
     const currencies = await this.prisma.currency.findMany({
       orderBy: [{ isDefault: 'desc' }, { isEnabled: 'desc' }, { id: 'asc' }],
     });
@@ -2140,7 +2058,7 @@ export class BackofficeService {
         disabled: currencies.length - enabled,
         defaultCurrency,
       },
-      currencies: currencies.map((c) => ({
+      currencies: currencies.map(currency => referenceCurrency(currency, rates)).map((c) => ({
         id: c.id,
         country: c.country,
         name: c.name,
@@ -2156,6 +2074,8 @@ export class BackofficeService {
   }
 
   async updateCurrency(id: string, body: { isEnabled?: boolean; rate?: number; rateLabel?: string }) {
+    if (body.rate !== undefined) exactRate(body.rate);
+    if (['CDF', 'USD'].includes(id) && (body.rate !== undefined || body.rateLabel !== undefined)) throw new BadRequestException('Modifiez les taux CDF/USD dans le formulaire Référence, achat et vente.');
     const currency = await this.prisma.currency.update({
       where: { id },
       data: {
@@ -2175,6 +2095,23 @@ export class BackofficeService {
     };
   }
 
+  async getExchangeRates() {
+    const row = await this.prisma.appSetting.findUnique({ where: { key: EXCHANGE_RATES_KEY } });
+    if (!row) return null;
+    return readExchangeRates(this.prisma);
+  }
+
+  async updateExchangeRates(body: ExchangeRates, admin: AdminJwtPayload) {
+    const rates = validateExchangeRates(body);
+    return financialTransaction(this.prisma, async tx => {
+      const previous = await tx.appSetting.findUnique({ where: { key: EXCHANGE_RATES_KEY } });
+      await tx.appSetting.upsert({ where: { key: EXCHANGE_RATES_KEY }, create: { key: EXCHANGE_RATES_KEY, value: JSON.stringify(rates) }, update: { value: JSON.stringify(rates) } });
+      await tx.auditLog.create({ data: { action: 'UPDATE_EXCHANGE_RATES', entityType: 'AppSetting', entityId: EXCHANGE_RATES_KEY,
+        metadata: JSON.stringify({ adminId: admin.sub, previous: previous?.value ?? null, rates }) } });
+      return rates;
+    });
+  }
+
   async listFees() {
     const fees = await this.prisma.transactionFee.findMany({
       orderBy: { createdAt: 'asc' },
@@ -2182,20 +2119,30 @@ export class BackofficeService {
 
     const activeFees = fees.filter((f) => f.isActive);
     const maxDailyLimit = activeFees.length
-      ? Math.max(...activeFees.map((f) => f.dailyLimit))
+      ? Math.max(...activeFees.map((f) => Number(f.dailyLimit)))
       : 0;
     const maxMonthlyLimit = activeFees.length
-      ? Math.max(...activeFees.map((f) => f.monthlyLimit))
+      ? Math.max(...activeFees.map((f) => Number(f.monthlyLimit)))
       : 0;
 
     return {
+      coverage: FEE_COVERAGE.map(item => ({ ...item, configured: fees.some(f => f.id === item.id),
+        isActive: fees.find(f => f.id === item.id)?.isActive ?? null })),
+      collectedFees: await this.prisma.transaction.groupBy({
+        by: ['currency'], where: { status: 'SUCCESS', fee: { gt: 0 }, OR: [
+          { type: { in: ['TRANSFER', 'MONEY_REQUEST', 'TONTINE_PAYOUT', 'MERCHANT_PAY', 'WITHDRAWAL', 'PAYMENT_LINK', 'PAYMENT_LINK_EXTERNAL'] } },
+          { AND: [{ type: { startsWith: 'DEPOSIT' } }, { metadata: { contains: '"feeCollected":true' } }] },
+          { type: { startsWith: 'WITHDRAW:' } }, { type: { startsWith: 'AIRTIME:' } },
+          { type: { startsWith: 'TV:' } }, { type: { startsWith: 'BILL:' } },
+        ] }, _sum: { fee: true }, _count: true,
+      }),
       summary: {
         total: fees.length,
         currency: 'CDF',
         maxDailyLimit,
         maxMonthlyLimit,
       },
-      fees,
+      fees: fees.map(fee => fee.id === 'tontine' ? { ...fee, title: 'Likelemba' } : fee),
     };
   }
 
@@ -2210,10 +2157,21 @@ export class BackofficeService {
       monthlyLimit?: number;
       agentFixedCommission?: number;
       agentPercentCommission?: number;
+      isActive?: boolean;
     },
   ) {
     const fee = await this.prisma.transactionFee.findUnique({ where: { id } });
     if (!fee) throw new NotFoundException('Règle de frais introuvable');
+    if (['tontine', 'money-request'].includes(id)) {
+      if (body.percentFee !== undefined && body.percentFee >= 100) throw new BadRequestException('Le taux doit être inférieur à 100 %');
+      if ((body.agentFixedCommission ?? 0) !== 0 || (body.agentPercentCommission ?? 0) !== 0) throw new BadRequestException('Aucune commission agent sur cette opération');
+    }
+    for (const value of [body.fixedFee, body.minAmount, body.maxAmount, body.dailyLimit, body.monthlyLimit, body.agentFixedCommission]) {
+      if (value !== undefined) exactNonNegativeAmount(value);
+    }
+    for (const value of [body.percentFee, body.agentPercentCommission]) {
+      if (value !== undefined) exactPercentage(value);
+    }
     const updated = await this.prisma.transactionFee.update({ where: { id }, data: body });
     return { updated };
   }
@@ -2228,7 +2186,7 @@ export class BackofficeService {
     id: string;
     type: string;
     status: string;
-    amount: number;
+    amount: MoneyValue;
     senderId: string | null;
     receiverId: string | null;
     agentId?: string | null;
@@ -2247,16 +2205,16 @@ export class BackofficeService {
       walletId: string;
       entryType: string;
       direction: string;
-      amount: number;
-      balanceBefore: number;
-      balanceAfter: number;
+      amount: MoneyValue;
+      balanceBefore: MoneyValue;
+      balanceAfter: MoneyValue;
       description: string | null;
       metadata: string | null;
       createdAt: Date;
       wallet: {
         id: string;
         userId: string;
-        balance: number;
+        balance: MoneyValue;
         user?: {
           id: string;
           name: string;
@@ -2268,7 +2226,7 @@ export class BackofficeService {
   }) {
     return {
       ...transaction,
-      metadata: this.parseJsonObject(transaction.metadata),
+      metadata: publicTransactionMetadata(this.parseJsonObject(transaction.metadata), transaction.type),
       createdAt: transaction.createdAt.toISOString(),
       updatedAt: transaction.updatedAt.toISOString(),
       ledgerEntries: transaction.ledgerEntries.map((entry) => ({
@@ -2519,6 +2477,8 @@ export class BackofficeService {
   }
 
   async upsertMerchant(body: UpsertMerchantPayload) {
+    const current = body.id ? await this.prisma.merchant.findUnique({ where: { id: body.id } }) : null;
+    if ((body.status ?? current?.status ?? 'PENDING') === 'ACTIVE') await requireApprovedBusinessForPhone(this.prisma, body.phone ?? current?.phone, 'MERCHANT');
     if (!body.id) {
       return this.prisma.merchant.create({
         data: {
@@ -2526,7 +2486,7 @@ export class BackofficeService {
           phone: body.phone,
           category: body.category ?? 'Commerce',
           location: body.location ?? 'Kinshasa',
-          status: body.status ?? 'ACTIVE',
+          status: body.status ?? 'PENDING',
           dailyVolume: body.dailyVolume ?? 0,
         },
       });
@@ -2548,7 +2508,7 @@ export class BackofficeService {
         phone: body.phone,
         category: body.category ?? 'Commerce',
         location: body.location ?? 'Kinshasa',
-        status: body.status ?? 'ACTIVE',
+        status: body.status ?? 'PENDING',
         dailyVolume: body.dailyVolume ?? 0,
       },
     });
@@ -2814,59 +2774,44 @@ export class BackofficeService {
   // ── Payment Links ─────────────────────────────────────────────────
 
   async listPaymentLinks() {
-    const links = await this.prisma.paymentLink.findMany({
+    const records = await this.prisma.paymentLink.findMany({
       orderBy: { createdAt: 'desc' },
+      include: {settlement:{include:{transaction:true}},user:{select:{id:true,name:true}}},
     });
+    const links = records.map(link=>({...link,status:link.status==='ACTIVE'&&link.expiresAt&&link.expiresAt<=new Date()?'EXPIRED':link.status}));
+    const paidVolumes = new Map<string, Prisma.Decimal>();
+    for (const link of links.filter(link => link.status === 'PAID' && link.settlement?.transaction.status === 'SUCCESS')) {
+      paidVolumes.set(link.currency, (paidVolumes.get(link.currency) ?? decimal(0)).plus(link.amount));
+    }
     const stats = {
       total: links.length,
       active: links.filter((l) => l.status === 'ACTIVE').length,
-      paid: links.filter((l) => l.status === 'PAID').length,
+      paid: links.filter((l) => l.status === 'PAID' && !!l.settlement).length,
       expired: links.filter((l) => l.status === 'EXPIRED').length,
-      volume: links
-        .filter((l) => l.status === 'PAID')
-        .reduce((sum, l) => sum + l.amount, 0),
+      volume: (paidVolumes.get('CDF') ?? decimal(0)).toNumber(),
+      volumeCurrency: 'CDF',
+      volumes: [...paidVolumes].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) => ({ currency, amount: amount.toNumber() })),
     };
-    return { stats, links };
+    return { stats, links:links.map(({settlement,...link})=>({...link,processing:!!link.pendingTransactionId,settled:!!settlement,receiptReference:settlement?.transaction.reference ?? null,publicUrl:paymentLinkAddress(link.id),paymentUrl:`mbongo://mbongo.app/pay?id=${encodeURIComponent(link.id)}`})) };
   }
 
-  async createPaymentLink(
-    body: { title: string; amount: number; currency?: string; description?: string; expiresAt?: string },
-    admin: AdminJwtPayload,
-  ) {
-    if (!body.title || !body.amount || body.amount <= 0) {
-      throw new BadRequestException('Titre et montant obligatoires');
+  async createPaymentLink(body: AdminCreatePaymentLinkDto, admin: AdminJwtPayload) {
+    let recipientId = body.userId?.trim();
+    if (body.recipientPhone?.trim()) {
+      const owner = await this.prisma.user.findUnique({where:{phone:body.recipientPhone.trim().replace(/[\s().-]/g,'')}});
+      if (!owner || (recipientId && recipientId !== owner.id)) throw new BadRequestException('Compte beneficiaire introuvable ou incoherent');
+      recipientId = owner.id;
     }
-    const link = await this.prisma.paymentLink.create({
-      data: {
-        title: body.title,
-        amount: body.amount,
-        currency: body.currency ?? 'CDF',
-        description: body.description,
-        expiresAt: body.expiresAt ? new Date(body.expiresAt) : null,
-        createdByAdminId: admin.sub,
-        status: 'ACTIVE',
-      },
-    });
-    return { created: true, link };
+    if (!recipientId) throw new BadRequestException('Beneficiaire de reglement obligatoire');
+    const link = await new PaymentLinksService(this.prisma).create(recipientId,body,admin.sub);
+    return {created:true,link};
   }
 
-  async updatePaymentLink(id: string, body: { status?: string }) {
-    const link = await this.prisma.paymentLink.findUnique({ where: { id } });
-    if (!link) throw new NotFoundException('Lien introuvable');
-
-    const allowedStatuses = ['ACTIVE', 'EXPIRED', 'CLOSED', 'PAID'];
-    if (body.status && !allowedStatuses.includes(body.status)) {
-      throw new BadRequestException('Statut invalide');
-    }
-
-    const updated = await this.prisma.paymentLink.update({
-      where: { id },
-      data: {
-        ...(body.status ? { status: body.status as 'ACTIVE' | 'EXPIRED' | 'CLOSED' | 'PAID' } : {}),
-        ...(body.status === 'PAID' ? { paidAt: new Date() } : {}),
-      },
-    });
-    return { updated };
+  async updatePaymentLink(id: string, body: ClosePaymentLinkDto) {
+    if (!['CLOSED','EXPIRED'].includes(body.status)) throw new BadRequestException('Seule une fermeture est autorisee ; le paiement provient du reglement.');
+    const changed = await this.prisma.paymentLink.updateMany({where:{id,status:'ACTIVE',pendingTransactionId:null},data:{status:body.status}});
+    if (!changed.count) throw new BadRequestException('Lien introuvable, ferme ou deja paye');
+    return {updated:await this.prisma.paymentLink.findUniqueOrThrow({where:{id}})};
   }
 
   // ── Server Info ───────────────────────────────────────────────────
@@ -3096,15 +3041,24 @@ export class BackofficeService {
   }
 
   async changeAdminPin(adminId: string, currentPin: string, newPin: string) {
-    const admin = await this.prisma.adminUser.findUnique({ where: { id: adminId } });
-    if (!admin) throw new NotFoundException('Admin introuvable');
-    if (admin.pinHash) {
-      const valid = await bcrypt.compare(currentPin, admin.pinHash);
-      if (!valid) throw new BadRequestException('PIN actuel incorrect');
+    if (typeof currentPin !== 'string' || currentPin.length < 1 || currentPin.length > 128 || !validAdminPassword(newPin)) {
+      throw new BadRequestException('Le nouveau mot de passe doit contenir 8 à 128 caractères.');
     }
-    const hash = await bcrypt.hash(newPin, 10);
-    await this.prisma.adminUser.update({ where: { id: adminId }, data: { pinHash: hash } });
-    return { changed: true };
+    const admin = await this.prisma.adminUser.findUnique({ where: { id: adminId } });
+    if (!admin?.isActive || !admin.pinHash) throw new BadRequestException('Compte administrateur indisponible.');
+    const valid = await verifyAdminPassword(currentPin, admin.pinHash);
+    if (!valid) throw new BadRequestException('Mot de passe ou PIN actuel incorrect');
+    if (newPin === currentPin) throw new BadRequestException('Le nouveau mot de passe doit être différent de l’ancien.');
+    const hash = await hashAdminPassword(newPin);
+    await this.prisma.$transaction(async tx => {
+      const changed = await tx.adminUser.updateMany({
+        where: { id: adminId, isActive: true, pinHash: admin.pinHash, totpEnabled: admin.totpEnabled, totpSecret: admin.totpSecret },
+        data: { pinHash: hash },
+      });
+      if (changed.count !== 1) throw new BadRequestException('Les accès ont changé. Reconnectez-vous avant de réessayer.');
+      await tx.auditLog.create({ data: { action: 'ADMIN_PIN_CHANGED', entityType: 'AdminUser', entityId: adminId } });
+    });
+    return { changed: true, reauthenticationRequired: true };
   }
 
   async updateAdminEmail(targetId: string, email: string, requester: AdminJwtPayload) {
@@ -3127,8 +3081,8 @@ export class BackofficeService {
   }
 
   async getActiveOtp(phone: string) {
-    const rows = await this.prisma.$queryRaw<{ code: string; purpose: string; expiresAt: Date; createdAt: Date }[]>`
-      SELECT "code", "purpose", "expiresAt", "createdAt"
+    const rows = await this.prisma.$queryRaw<{ purpose: string; expiresAt: Date; createdAt: Date }[]>`
+      SELECT "purpose", "expiresAt", "createdAt"
       FROM "OtpCode"
       WHERE "phone" = ${phone} AND "used" = false AND "expiresAt" > NOW()
       ORDER BY "createdAt" DESC
@@ -3139,7 +3093,6 @@ export class BackofficeService {
     return {
       found: true,
       phone,
-      code: otp.code,
       purpose: otp.purpose,
       expiresAt: otp.expiresAt,
     };
@@ -3165,8 +3118,9 @@ export class BackofficeService {
   /* ─── Exchange rates (via Currency model) ─── */
 
   async listExchangeRates() {
+    const rates = await readExchangeRates(this.prisma);
     const currencies = await this.prisma.currency.findMany({ orderBy: { id: 'asc' } });
-    return currencies.map((c) => ({
+    return currencies.map(currency => referenceCurrency(currency, rates)).map((c) => ({
       id: c.id,
       from: 'USD',
       to: c.id,
@@ -3178,6 +3132,8 @@ export class BackofficeService {
   }
 
   async updateExchangeRate(id: string, rate: number, rateLabel?: string) {
+    exactRate(rate);
+    if (['CDF', 'USD'].includes(id)) throw new BadRequestException('Utilisez la configuration des trois taux CDF/USD.');
     const updated = await this.prisma.currency.update({
       where: { id },
       data: { rate, ...(rateLabel ? { rateLabel } : {}) },
@@ -3241,113 +3197,55 @@ export class BackofficeService {
 
   async creditUserWallet(
     userId: string,
-    body: { amount: number; currency?: string; reason: string },
+    body: { amount: number; currency?: string; reason: string; idempotencyKey?: string },
     admin: AdminJwtPayload,
   ) {
-    const user = await this.prisma.user.findUnique({
-      where: { id: userId },
-      include: { wallet: true },
-    });
-    if (!user) throw new NotFoundException('Utilisateur introuvable');
-    if (!user.wallet) throw new NotFoundException('Wallet introuvable');
-
+    positiveAmount(body.amount);
+    if (body.amount < 1 || Math.abs(body.amount * 100 - Math.round(body.amount * 100)) > 1e-6) throw new BadRequestException('Montant minimum de 1 et deux décimales maximum');
+    if (!body.reason?.trim()) throw new BadRequestException('Motif obligatoire');
     const currency = body.currency ?? 'CDF';
-
-    // Convert USD amount to CDF equivalent for wallet update (wallets are CDF-based)
-    let cdfAmount = body.amount;
-    if (currency === 'USD') {
-      const rateRow = await this.prisma.currency.findUnique({ where: { id: 'CDF' } });
-      const cdfRate = Number(rateRow?.rate ?? 2800);
-      cdfAmount = Number((body.amount * cdfRate).toFixed(2));
-    }
-
-    const result = await this.prisma.$transaction(async (tx) => {
-      const transaction = await tx.transaction.create({
-        data: {
-          type: 'ADMIN_CREDIT',
-          status: 'SUCCESS',
-          amount: body.amount,
-          fee: 0,
-          currency,
-          receiverId: userId,
-          reference: `ADM-${Date.now()}`,
-          metadata: JSON.stringify({
-            reason: body.reason,
-            adminId: admin.sub,
-            adminPhone: admin.phone,
-            ...(currency === 'USD' && { amountCDF: cdfAmount }),
-          }),
-        },
-      });
-
-      const balanceBefore = user.wallet!.balance;
-      const balanceAfter = balanceBefore + cdfAmount;
-
-      const updatedWallet = await tx.wallet.update({
-        where: { id: user.wallet!.id },
-        data: { balance: balanceAfter },
-      });
-
-      await tx.walletLedgerEntry.create({
-        data: {
-          walletId: user.wallet!.id,
-          transactionId: transaction.id,
-          entryType: 'ADMIN_CREDIT',
-          direction: 'CREDIT',
-          amount: cdfAmount,
-          balanceBefore,
-          balanceAfter,
-          description: body.reason,
-          metadata: JSON.stringify({ adminId: admin.sub, currency, originalAmount: body.amount }),
-        },
-      });
-
-      await tx.auditLog.create({
-        data: {
-          action: 'WALLET_CREDIT',
-          entityType: 'User',
-          entityId: userId,
-          metadata: JSON.stringify({
-            adminId: admin.sub,
-            adminPhone: admin.phone,
-            amount: body.amount,
-            currency,
-            reason: body.reason,
-            balanceBefore,
-            balanceAfter,
-          }),
-        },
-      });
-
-      return { transaction, wallet: updatedWallet };
+    const field = balanceField(currency);
+    const user = await this.prisma.user.findUnique({ where: { id: userId } });
+    if (!user) throw new NotFoundException('Utilisateur introuvable');
+    const key = body.idempotencyKey?.trim() ? `admin-credit:${admin.sub}:${body.idempotencyKey.trim()}` : undefined;
+    const result = await financialTransaction(this.prisma, async tx => {
+      if (key) await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtextextended(${key}, 0))`;
+      const wallet = await tx.wallet.findUnique({ where: { userId } });
+      if (!wallet) throw new NotFoundException('Wallet introuvable');
+      if (key) {
+        const existing = await tx.transaction.findUnique({ where: { idempotencyKey: key } });
+        if (existing) {
+          const metadata = this.parseJsonObject(existing.metadata);
+          if (existing.type !== 'ADMIN_CREDIT' || existing.receiverId !== userId || !decimal(existing.amount).equals(body.amount) || existing.currency !== currency || metadata.reason !== body.reason.trim()) {
+            throw new BadRequestException('Clé déjà utilisée pour un autre crédit');
+          }
+          return { transaction: existing, wallet, replayed: true };
+        }
+      }
+      const transaction = await tx.transaction.create({ data: {
+        type: 'ADMIN_CREDIT', status: 'SUCCESS', amount: body.amount, fee: 0, currency,
+        receiverId: userId, idempotencyKey: key, reference: `ADM-${Date.now()}-${randomBytes(6).toString('hex')}`,
+        metadata: JSON.stringify({ reason: body.reason.trim(), adminId: admin.sub, currency }),
+      } });
+      const updated = await tx.wallet.update({ where: { id: wallet.id }, data: { [field]: { increment: body.amount } } });
+      await tx.walletLedgerEntry.create({ data: {
+        walletId: wallet.id, transactionId: transaction.id, entryType: 'ADMIN_CREDIT', direction: 'CREDIT', amount: body.amount,
+        balanceBefore: wallet[field], balanceAfter: updated[field], description: body.reason.trim(),
+        metadata: JSON.stringify({ adminId: admin.sub, currency }),
+      } });
+      await tx.auditLog.create({ data: {
+        action: 'WALLET_CREDIT', entityType: 'User', entityId: userId,
+        metadata: JSON.stringify({ adminId: admin.sub, amount: body.amount, currency, reason: body.reason.trim(), balanceBefore: wallet[field], balanceAfter: updated[field] }),
+      } });
+      return { transaction, wallet: updated, replayed: false };
     });
-
-    const notifTitle = 'Crédit reçu';
-    const notifBody = `Votre compte a été crédité de ${body.amount.toLocaleString()} ${currency}`;
-
-    this.inbox
-      .push(userId, 'CREDIT', notifTitle, notifBody, {
-        amount: body.amount,
-        currency,
-        transactionId: result.transaction.id,
-      })
-      .catch(() => undefined);
-
-    if (user.fcmToken) {
-      this.fcm
-        .send({
-          token: user.fcmToken,
-          title: notifTitle,
-          body: notifBody,
-          data: { type: 'ADMIN_CREDIT', amount: String(body.amount) },
-        })
-        .catch(() => undefined);
+    if (!result.replayed) {
+      const title = 'Crédit reçu';
+      const text = `Votre compte a été crédité de ${body.amount.toLocaleString()} ${currency}`;
+      await this.inbox.push(userId, 'CREDIT', title, text, { amount: body.amount, currency, transactionId: result.transaction.id }).catch(() => undefined);
+      if (user.fcmToken) await this.fcm.send({ token: user.fcmToken, title, body: text, data: { type: 'ADMIN_CREDIT', amount: String(body.amount), currency } }).catch(() => undefined);
     }
-
-    return {
-      success: true,
-      transactionId: result.transaction.id,
-      newBalance: result.wallet.balance,
-    };
+    return { success: true, transactionId: result.transaction.id, wallet: result.wallet,
+      newBalance: result.wallet.balance, newBalanceCurrency: 'CDF', currency, creditedBalance: result.wallet[field], replayed: result.replayed };
   }
 }

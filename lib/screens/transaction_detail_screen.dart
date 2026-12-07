@@ -15,7 +15,11 @@ class TransactionDetailScreen extends StatelessWidget {
   List<_TStep> get _timeline {
     final s = tx.status.toUpperCase();
     return [
-      _TStep(label: 'Initié', sub: _fmtDate(tx.date), done: true, color: AppColors.cyan),
+      _TStep(
+          label: 'Initié',
+          sub: _fmtDate(tx.date),
+          done: true,
+          color: AppColors.cyan),
       _TStep(
         label: 'En traitement',
         sub: s == 'PENDING' ? 'En cours...' : null,
@@ -24,7 +28,11 @@ class TransactionDetailScreen extends StatelessWidget {
         active: s == 'PENDING',
       ),
       _TStep(
-        label: s == 'FAILED' ? 'Échoué' : s == 'REVERSED' ? 'Remboursé' : 'Confirmé',
+        label: s == 'FAILED'
+            ? 'Échoué'
+            : s == 'REVERSED'
+                ? 'Remboursé'
+                : 'Confirmé',
         sub: s == 'SUCCESS'
             ? 'Transaction réussie'
             : s == 'FAILED'
@@ -33,7 +41,11 @@ class TransactionDetailScreen extends StatelessWidget {
                     ? 'Transaction remboursée'
                     : null,
         done: s == 'SUCCESS' || s == 'REVERSED' || s == 'FAILED',
-        color: s == 'FAILED' ? AppColors.red : s == 'REVERSED' ? AppColors.gold : AppColors.green,
+        color: s == 'FAILED'
+            ? AppColors.red
+            : s == 'REVERSED'
+                ? AppColors.gold
+                : AppColors.green,
         active: s == 'SUCCESS' || s == 'FAILED' || s == 'REVERSED',
       ),
     ];
@@ -46,47 +58,77 @@ class TransactionDetailScreen extends StatelessWidget {
   }
 
   String _fmtAmt(double a) => a
-      .toStringAsFixed(0)
+      .toStringAsFixed(2)
       .replaceAllMapped(RegExp(r'(\d)(?=(\d{3})+(?!\d))'), (m) => '${m[1]} ');
 
   Color _statusColor(String s) {
     switch (s) {
-      case 'SUCCESS': return AppColors.green;
-      case 'FAILED': return AppColors.red;
-      case 'REVERSED': return AppColors.gold;
-      case 'PENDING': return AppColors.gold;
-      default: return AppColors.textSoft;
+      case 'SUCCESS':
+        return AppColors.green;
+      case 'FAILED':
+        return AppColors.red;
+      case 'REVERSED':
+        return AppColors.gold;
+      case 'PENDING':
+        return AppColors.gold;
+      default:
+        return AppColors.textSoft;
     }
   }
 
   String _typeLabel(String t) {
     switch (t.toLowerCase()) {
-      case 'transfer': return 'Virement';
-      case 'depot': case 'deposit': return 'Dépôt';
-      case 'reception': return 'Réception';
-      case 'withdrawal': case 'retrait': return 'Retrait';
-      case 'cashin': return 'Cash-In';
-      case 'cashout': return 'Cash-Out';
-      case 'airtime': return 'Recharge mobile';
-      case 'tv': return 'Abonnement TV';
-      case 'exchange': return 'Change de devises';
-      case 'merchant_pay': return 'Paiement marchand';
-      default: return t.replaceAll('_', ' ').toUpperCase();
+      case 'transfer':
+        return 'Virement';
+      case 'depot':
+      case 'deposit':
+        return 'Dépôt';
+      case 'reception':
+        return 'Réception';
+      case 'withdrawal':
+      case 'retrait':
+        return 'Retrait';
+      case 'cashin':
+        return 'Cash-In';
+      case 'cashout':
+        return 'Cash-Out';
+      case 'airtime':
+        return 'Recharge mobile';
+      case 'tv':
+        return 'Abonnement TV';
+      case 'exchange':
+        return 'Change de devises';
+      case 'merchant_pay':
+        return 'Paiement marchand';
+      default:
+        return t.replaceAll('_', ' ').toUpperCase();
     }
   }
 
   IconData _typeIcon(String t) {
     switch (t.toLowerCase()) {
-      case 'transfer': return Icons.swap_horiz_rounded;
-      case 'depot': case 'deposit': return Icons.add_circle_outline_rounded;
-      case 'reception': return Icons.call_received_rounded;
-      case 'withdrawal': case 'retrait': return Icons.arrow_upward_rounded;
-      case 'cashin': return Icons.arrow_downward_rounded;
-      case 'cashout': return Icons.arrow_upward_rounded;
-      case 'airtime': return Icons.phone_android_rounded;
-      case 'tv': return Icons.tv_rounded;
-      case 'exchange': return Icons.currency_exchange_rounded;
-      default: return Icons.receipt_long_rounded;
+      case 'transfer':
+        return Icons.swap_horiz_rounded;
+      case 'depot':
+      case 'deposit':
+        return Icons.add_circle_outline_rounded;
+      case 'reception':
+        return Icons.call_received_rounded;
+      case 'withdrawal':
+      case 'retrait':
+        return Icons.arrow_upward_rounded;
+      case 'cashin':
+        return Icons.arrow_downward_rounded;
+      case 'cashout':
+        return Icons.arrow_upward_rounded;
+      case 'airtime':
+        return Icons.phone_android_rounded;
+      case 'tv':
+        return Icons.tv_rounded;
+      case 'exchange':
+        return Icons.currency_exchange_rounded;
+      default:
+        return Icons.receipt_long_rounded;
     }
   }
 
@@ -116,7 +158,8 @@ class TransactionDetailScreen extends StatelessWidget {
               decoration: BoxDecoration(
                 color: palette.panel,
                 borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: _statusColor(status).withValues(alpha: 0.25)),
+                border: Border.all(
+                    color: _statusColor(status).withValues(alpha: 0.25)),
               ),
               child: Column(
                 children: [
@@ -150,11 +193,13 @@ class TransactionDetailScreen extends StatelessWidget {
                   ),
                   const SizedBox(height: 10),
                   Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 5),
                     decoration: BoxDecoration(
                       color: _statusColor(status).withValues(alpha: 0.12),
                       borderRadius: BorderRadius.circular(999),
-                      border: Border.all(color: _statusColor(status).withValues(alpha: 0.35)),
+                      border: Border.all(
+                          color: _statusColor(status).withValues(alpha: 0.35)),
                     ),
                     child: Text(
                       status,
@@ -177,14 +222,18 @@ class TransactionDetailScreen extends StatelessWidget {
               decoration: BoxDecoration(
                 color: palette.panelAlt,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: AppColors.border.withValues(alpha: 0.22)),
+                border:
+                    Border.all(color: AppColors.border.withValues(alpha: 0.22)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
                     'Progression',
-                    style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w800, fontSize: 13),
+                    style: TextStyle(
+                        color: AppColors.text,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13),
                   ),
                   const SizedBox(height: 16),
                   ..._timeline.asMap().entries.map((e) {
@@ -234,14 +283,17 @@ class TransactionDetailScreen extends StatelessWidget {
                         const SizedBox(width: 12),
                         Expanded(
                           child: Padding(
-                            padding: EdgeInsets.only(top: 2, bottom: isLast ? 0 : 16),
+                            padding: EdgeInsets.only(
+                                top: 2, bottom: isLast ? 0 : 16),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
                                   step.label,
                                   style: TextStyle(
-                                    color: step.done ? AppColors.text : AppColors.textSoft,
+                                    color: step.done
+                                        ? AppColors.text
+                                        : AppColors.textSoft,
                                     fontWeight: FontWeight.w700,
                                     fontSize: 13,
                                   ),
@@ -250,7 +302,9 @@ class TransactionDetailScreen extends StatelessWidget {
                                   Text(
                                     step.sub!,
                                     style: TextStyle(
-                                      color: step.active ? step.color : AppColors.textSoft,
+                                      color: step.active
+                                          ? step.color
+                                          : AppColors.textSoft,
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w600,
                                     ),
@@ -273,22 +327,33 @@ class TransactionDetailScreen extends StatelessWidget {
               decoration: BoxDecoration(
                 color: palette.panelAlt,
                 borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: AppColors.border.withValues(alpha: 0.22)),
+                border:
+                    Border.all(color: AppColors.border.withValues(alpha: 0.22)),
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
                     'Informations',
-                    style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w800, fontSize: 13),
+                    style: TextStyle(
+                        color: AppColors.text,
+                        fontWeight: FontWeight.w800,
+                        fontSize: 13),
                   ),
                   const SizedBox(height: 14),
                   _row('Date', _fmtDate(tx.date)),
                   _row('Type', _typeLabel(tx.type)),
                   if (tx.target.isNotEmpty)
-                    _row(tx.isCredit ? 'Expéditeur' : 'Bénéficiaire', tx.target),
+                    _row(
+                        tx.isCredit ? 'Expéditeur' : 'Bénéficiaire', tx.target),
                   if (tx.motif.isNotEmpty) _row('Motif', tx.motif),
                   _row('Devise', tx.currency),
+                  if (tx.fee != null)
+                    _row(
+                        tx.type.contains('tontine')
+                            ? 'Retenue sur le pot'
+                            : 'Frais de l’opération',
+                        '${_fmtAmt(tx.fee!)} ${tx.currency}'),
                   _copyRow('Référence', tx.id, context),
                 ],
               ),
@@ -301,7 +366,8 @@ class TransactionDetailScreen extends StatelessWidget {
                 onPressed: () => Navigator.push(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => DisputeScreen(prefilledTransactionId: tx.id),
+                    builder: (_) =>
+                        DisputeScreen(prefilledTransactionId: tx.id),
                   ),
                 ),
                 icon: const Icon(Icons.flag_rounded, size: 17),
@@ -310,7 +376,8 @@ class TransactionDetailScreen extends StatelessWidget {
                   foregroundColor: AppColors.red,
                   side: BorderSide(color: AppColors.red.withValues(alpha: 0.5)),
                   padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14)),
                   minimumSize: const Size(double.infinity, 0),
                 ),
               ),
@@ -386,7 +453,8 @@ class TransactionDetailScreen extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    const Icon(Icons.copy_rounded, size: 13, color: AppColors.textSoft),
+                    const Icon(Icons.copy_rounded,
+                        size: 13, color: AppColors.textSoft),
                   ],
                 ),
               ),

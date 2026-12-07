@@ -4,13 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../core/api/dio_client.dart';
 import '../core/theme/app_colors.dart';
 import '../core/theme/mbongo_theme.dart';
-import '../features/wallet/presentation/wallet_notifier.dart';
 import '../services/auth_service.dart';
 import 'merchant/pos_ticket_details_screen.dart';
 import 'transfer/qr_scanner_screen.dart';
 import '../widgets/common/mbongo_money_particles.dart';
 import '../widgets/common/mbongo_sub_app_bar.dart';
-import '../widgets/common/transaction_confirm_sheet.dart';
 
 final _merchantsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
   try {
@@ -123,7 +121,7 @@ class _QrPayScreenState extends ConsumerState<QrPayScreen> {
     setState(() {
       _clientPhone = result.phone;
       _clientName = result.name.isNotEmpty ? result.name : result.phone;
-      if (result.amount != null) amountCtrl.text = result.amount!.toStringAsFixed(0);
+      if (result.amount != null) amountCtrl.text = result.amount!.toStringAsFixed(2);
     });
     _toast('Client identifié : ${_clientName ?? result.phone}');
   }
@@ -138,72 +136,14 @@ class _QrPayScreenState extends ConsumerState<QrPayScreen> {
   }
 
   String money(num n) {
-    return n.toStringAsFixed(0).replaceAllMapped(
+    return n.toStringAsFixed(2).replaceAllMapped(
       RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
       (m) => '${m[1]} ',
     );
   }
 
   Future<void> doPayment() async {
-    final merchant = merchantCtrl.text.trim();
-    final terminal = terminalCtrl.text.trim();
-    final amount = double.tryParse(amountCtrl.text.trim()) ?? 0;
-    final location = locationCtrl.text.trim();
-
-    if (merchant.isEmpty || terminal.isEmpty || amount <= 0) {
-      _toast('Renseignez le marchand, le terminal et le montant.');
-      return;
-    }
-
-    if (selectedMethod == 'Visage' && !faceReady) {
-      _toast('Activez d abord la reconnaissance faciale dans Securite.');
-      return;
-    }
-
-    if (selectedMethod == 'Main' && !palmReady) {
-      _toast('Activez d abord la reconnaissance de la main dans Securite.');
-      return;
-    }
-
-    if (selectedMethod == 'NFC' && !nfcReady) {
-      _toast('Le paiement NFC n est pas encore active sur cet appareil.');
-      return;
-    }
-
-    final balance = ref.read(walletProvider).valueOrNull?.balance ?? 0.0;
-    if (amount > balance) {
-      _toast('Solde insuffisant.');
-      return;
-    }
-
-    final confirmed = await showTransactionConfirmSheet(
-      context: context,
-      title: 'Paiement POS',
-      icon: Icons.qr_code_scanner_rounded,
-      rows: [
-        ConfirmRow(label: 'Marchand', value: merchant),
-        ConfirmRow(label: 'Terminal', value: terminal),
-        ConfirmRow(label: 'Méthode', value: selectedMethod),
-        ConfirmRow(label: 'Montant', value: '${money(amount)} CDF', bold: true, valueColor: const Color(0xFFD4A843)),
-      ],
-    );
-    if (!mounted || !confirmed) return;
-
-    try {
-      await ref.read(dioClientProvider).post('/transactions/merchant-pay', {
-        'merchant': merchant,
-        'amount': amount,
-        'method': selectedMethod,
-        'location': location,
-        if (_clientPhone != null) 'customerPhone': _clientPhone,
-        if (_clientName != null) 'customerName': _clientName,
-      });
-      ref.refresh(walletProvider.future).ignore();
-      ref.refresh(_posReceiptsProvider.future).ignore();
-      _toast('Paiement POS ${selectedMethod.toLowerCase()} de ${money(amount)} CDF confirme.');
-    } catch (e) {
-      _toast(e.toString());
-    }
+    _toast('Encaissement depuis le wallet du client : partagez votre QR marchand pour qu’il confirme le paiement dans son application. Carte, NFC et biométrie POS ne sont pas encore disponibles.');
   }
 
   void _toast(String message) {
@@ -756,7 +696,7 @@ class _QrPayScreenState extends ConsumerState<QrPayScreen> {
             child: ElevatedButton.icon(
               onPressed: doPayment,
               icon: const Icon(Icons.check_circle_outline_rounded),
-              label: Text('Confirmer par $selectedMethod'),
+              label: const Text('Comment encaisser depuis un wallet'),
             ),
           ),
         ],

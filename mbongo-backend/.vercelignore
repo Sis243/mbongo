@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.vercel/
+.env*
+uploads/
+*.log
+audit-production-local.json
+**/*firebase-adminsdk*.json
+**/*service-account*.json
+**/firebase-*.json

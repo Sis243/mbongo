@@ -286,7 +286,7 @@ class _BillPayScreenState extends ConsumerState<BillPayScreen>
             ),
             const SizedBox(height: 4),
             Text(
-              '${amount.toStringAsFixed(0)} $currency debites',
+              '${amount.toStringAsFixed(2)} $currency debites',
               style: TextStyle(
                 color: palette.accent,
                 fontSize: 18,
@@ -374,7 +374,7 @@ class _BillPayScreenState extends ConsumerState<BillPayScreen>
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Solde: ${balance.toStringAsFixed(0)} $currency',
+                        'Solde: ${balance.toStringAsFixed(2)} $currency',
                         style: const TextStyle(
                           color: Colors.white70,
                           fontSize: 13,

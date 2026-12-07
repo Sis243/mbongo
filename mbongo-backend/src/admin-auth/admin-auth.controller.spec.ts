@@ -1,3 +1,4 @@
+import { PrismaService } from '../prisma/prisma.service';
 import { Test, TestingModule } from '@nestjs/testing';
 import { JwtService } from '@nestjs/jwt';
 import { AdminAuthController } from './admin-auth.controller';
@@ -16,6 +17,7 @@ describe('AdminAuthController', () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [AdminAuthController],
       providers: [
+        { provide: PrismaService, useValue: {} },
         {
           provide: AdminAuthService,
           useValue: service,
@@ -41,7 +43,7 @@ describe('AdminAuthController', () => {
 
     await expect(
       controller.me({
-        sub: 'admin-1',
+        sid: 'session-1', sub: 'admin-1',
         phone: '+243000',
         roles: ['SUPER_ADMIN'],
         permissions: ['MANAGE_ADMINS'],

@@ -75,12 +75,13 @@ export class BrevoEmailService {
 
   async send(opts: BrevoEmailOptions): Promise<void> {
     if (!this.apiKey) {
-      this.logger.warn(`[EMAIL-STUB] to=${opts.to.email} | "${opts.subject}"`);
-      return;
+      this.logger.warn('Service email non configuré ; aucun envoi');
+      throw new Error('Service email non configuré');
     }
 
     const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: {
         'api-key': this.apiKey,
         'Content-Type': 'application/json',
@@ -96,15 +97,15 @@ export class BrevoEmailService {
     });
 
     if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
-      this.logger.error(`Brevo email failed: ${resp.status} ${text}`);
+      this.logger.error(`Brevo email failed: ${resp.status}`);
       throw new Error(`Email send failed: ${resp.status}`);
     }
 
-    this.logger.log(`Email Brevo envoyé à ${opts.to.email}`);
+    this.logger.log('Email accepté par le service');
   }
 
   async sendOtp(email: string, name: string, code: string): Promise<void> {
+    const safeName = name.replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
     const digits = code.split('').map(d =>
       `<span style="display:inline-block;width:44px;height:56px;line-height:56px;text-align:center;background:#F7F6F2;border:2px solid ${BRAND.border};border-radius:10px;font-size:26px;font-weight:900;color:${BRAND.text};margin:0 3px">${d}</span>`
     ).join('');
@@ -114,14 +115,14 @@ export class BrevoEmailService {
       subject: `${code} — Code de vérification Mbongo`,
       htmlContent: emailShell(`
         <h2 style="margin:0 0 8px;font-size:22px;font-weight:900;color:${BRAND.text}">Code de vérification</h2>
-        <p style="margin:0 0 28px;font-size:14px;color:${BRAND.muted}">Bonjour <strong>${name}</strong>, voici votre code de vérification Mbongo :</p>
+        <p style="margin:0 0 28px;font-size:14px;color:${BRAND.muted}">Bonjour <strong>${safeName}</strong>, voici votre code de vérification Mbongo :</p>
         <div style="text-align:center;margin:0 0 28px">${digits}</div>
         <div style="background:#FFF8E8;border:1px solid ${BRAND.primary}40;border-radius:10px;padding:14px 18px;margin:0 0 24px">
-          <p style="margin:0;font-size:13px;color:${BRAND.text}"><strong>⏱ Ce code expire dans 5 minutes.</strong><br>Ne le partagez jamais — Mbongo ne vous demandera jamais votre code par téléphone ou email.</p>
+          <p style="margin:0;font-size:13px;color:${BRAND.text}"><strong>⏱ Ce code expire dans 10 minutes.</strong><br>Ne le partagez jamais — Mbongo ne vous demandera jamais votre code par téléphone ou email.</p>
         </div>
         <p style="margin:0;font-size:13px;color:${BRAND.muted}">Si vous n'avez pas demandé ce code, ignorez cet email. Votre compte reste sécurisé.</p>
       `),
-      textContent: `Votre code Mbongo : ${code} (valable 5 minutes). Ne le partagez pas.`,
+      textContent: `Votre code Mbongo : ${code} (valable 10 minutes). Ne le partagez pas.`,
     });
   }
 

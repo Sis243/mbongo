@@ -1,3 +1,4 @@
+import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -16,7 +17,8 @@ class ExchangeMoneyScreen extends ConsumerStatefulWidget {
   const ExchangeMoneyScreen({super.key});
 
   @override
-  ConsumerState<ExchangeMoneyScreen> createState() => _ExchangeMoneyScreenState();
+  ConsumerState<ExchangeMoneyScreen> createState() =>
+      _ExchangeMoneyScreenState();
 }
 
 class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
@@ -25,8 +27,12 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
 
   final amountController = TextEditingController();
   bool isLoading = false;
-  double _buyRate = 2350; // 1 USD = 2350 CDF pour acheter des USD
-  double _sellRate = 2250; // 1 USD = 2250 CDF pour vendre des USD
+  double _buyRate = 0;
+  double _sellRate = 0;
+  double? _referenceRate;
+  bool _ratesReady = false;
+  String? _requestFingerprint;
+  String? _idempotencyKey;
 
   @override
   void initState() {
@@ -40,8 +46,13 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
       final data = await client.get('/exchange/rates');
       if (mounted) {
         setState(() {
-          _buyRate = ((data['buyRate'] as num?) ?? 2350).toDouble();
-          _sellRate = ((data['sellRate'] as num?) ?? 2250).toDouble();
+          _buyRate = ((data['buyRate'] as num?) ?? 0).toDouble();
+          _sellRate = ((data['sellRate'] as num?) ?? 0).toDouble();
+          _referenceRate = (data['referenceRate'] as num?)?.toDouble();
+          _ratesReady = _buyRate > 0 &&
+              _sellRate > 0 &&
+              _buyRate.isFinite &&
+              _sellRate.isFinite;
         });
       }
     } catch (_) {}
@@ -54,26 +65,31 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
   }
 
   double _parseAmount(String value) {
-    return double.tryParse(value.replaceAll(',', '.').trim()) ?? 0;
+    return Money.parse(value) ?? 0;
   }
 
   double _convertedAmount(double amount) {
+    if (!_ratesReady) return 0;
     if (fromCurrency == 'CDF') {
-      return amount / _buyRate; // CDF → USD
+      return (amount / _buyRate * 100).floorToDouble() / 100;
     } else {
-      return amount * _sellRate; // USD → CDF
+      return (amount * _sellRate * 100).floorToDouble() / 100;
     }
   }
 
   String _rateText() {
+    if (!_ratesReady) {
+      return 'Devis actualisé à la confirmation';
+    }
     if (fromCurrency == 'CDF') {
-      return '1 USD = ${_buyRate.toStringAsFixed(0)} CDF (achat)';
+      return '1 USD = ${_buyRate.toStringAsFixed(2)} FC · Vous achetez des dollars';
     } else {
-      return '1 USD = ${_sellRate.toStringAsFixed(0)} CDF (vente)';
+      return '1 USD = ${_sellRate.toStringAsFixed(2)} FC · Vous vendez des dollars';
     }
   }
 
   void _switchCurrencies() {
+    if (isLoading) return;
     setState(() {
       final temp = fromCurrency;
       fromCurrency = toCurrency;
@@ -82,54 +98,69 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
   }
 
   Future<void> _submit() async {
+    if (isLoading) return;
     final amount = _parseAmount(amountController.text);
-
-    if (amount <= 0) {
-      _toast("Veuillez saisir un montant valide.");
+    if (!amount.isFinite || amount <= 0) {
+      _toast('Veuillez saisir un montant valide.');
       return;
     }
-
-    if (fromCurrency == toCurrency) {
-      _toast("Les devises doivent etre differentes.");
-      return;
+    final from = fromCurrency;
+    final to = toCurrency;
+    final direction = from == 'CDF' ? 'CDF_TO_USD' : 'USD_TO_CDF';
+    final fingerprint = '$from:$to:$amount';
+    if (_requestFingerprint != fingerprint) {
+      _requestFingerprint = fingerprint;
+      _idempotencyKey =
+          '${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
     }
-
-    final converted = _convertedAmount(amount);
-    final confirmed = await showTransactionConfirmSheet(
-      context: context,
-      title: 'Échange de devises',
-      icon: Icons.currency_exchange_rounded,
-      rows: [
-        ConfirmRow(label: 'Vous envoyez', value: '${Money.format(amount, fromCurrency)} $fromCurrency', bold: true, valueColor: const Color(0xFFD4A843)),
-        ConfirmRow(label: 'Vous recevez', value: '${converted.toStringAsFixed(converted < 1 ? 4 : 2)} $toCurrency', bold: true, valueColor: const Color(0xFF4CAF50)),
-        ConfirmRow(label: 'Taux appliqué', value: _rateText()),
-      ],
-    );
-    if (!confirmed || !mounted) return;
-
     setState(() => isLoading = true);
     try {
       final client = ref.read(dioClientProvider);
-      final direction = fromCurrency == 'CDF' ? 'CDF_TO_USD' : 'USD_TO_CDF';
-      await client.post('/exchange/execute', {'amount': amount, 'direction': direction});
-
+      final quote = await client
+          .post('/exchange/quote', {'amount': amount, 'direction': direction});
+      final rate = (quote['rate'] as num).toDouble();
+      final converted =
+          (quote[from == 'CDF' ? 'usdAmount' : 'cdfAmount'] as num).toDouble();
       if (!mounted) return;
-      setState(() => isLoading = false);
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(
-          "Échange effectué : ${amount.toStringAsFixed(fromCurrency == 'CDF' ? 0 : 4)} $fromCurrency → ${converted.toStringAsFixed(fromCurrency == 'CDF' ? 4 : 0)} $toCurrency",
-        )),
+      final confirmed = await showTransactionConfirmSheet(
+        context: context,
+        title: from == 'CDF' ? 'Acheter des dollars' : 'Vendre des dollars',
+        icon: Icons.currency_exchange_rounded,
+        rows: [
+          ConfirmRow(
+              label: 'Vous envoyez',
+              value: Money.format(amount, from),
+              bold: true),
+          ConfirmRow(
+              label: 'Vous recevez',
+              value: Money.format(converted, to),
+              bold: true),
+          ConfirmRow(label: 'Taux appliqué', value: '1 USD = $rate CDF'),
+        ],
       );
+      if (!confirmed || !mounted) return;
+      final result = await client.post('/exchange/execute', {
+        'amount': amount,
+        'direction': direction,
+        'idempotencyKey': _idempotencyKey,
+        'expectedRate': rate
+      });
+      final settled = (result['convertedAmount'] as num).toDouble();
+      await ref.read(walletProvider.notifier).refresh();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(
+              'Échange effectué : ${Money.format(amount, from)} $from → ${Money.format(settled, to)} $to')));
       Navigator.pop(context);
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => isLoading = false);
-      _toast(e.message);
+    } on ApiException catch (error) {
+      if (mounted) _toast(error.message);
     } catch (_) {
-      if (!mounted) return;
-      setState(() => isLoading = false);
-      _toast("Échange impossible pour le moment.");
+      if (mounted) {
+        _toast(
+            'Échange impossible pour le moment. Vérifiez votre historique avant de réessayer.');
+      }
+    } finally {
+      if (mounted) setState(() => isLoading = false);
     }
   }
 
@@ -143,13 +174,14 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
   Widget build(BuildContext context) {
     final palette = MbongoThemeController.current;
     final walletData = ref.watch(walletProvider).valueOrNull;
-    final selectedWallet = walletData != null
+    final sourceBalance = walletData?.balanceFor(fromCurrency);
+    final selectedWallet = walletData != null && sourceBalance != null
         ? AccountModel(
             id: walletData.id,
-            type: 'Portefeuille ${walletData.currency}',
-            currency: walletData.currency,
-            number: 'MBONGO-${walletData.currency}',
-            balance: walletData.balance,
+            type: 'Portefeuille $fromCurrency',
+            currency: fromCurrency,
+            number: 'MBONGO-$fromCurrency',
+            balance: sourceBalance,
             selected: true,
           )
         : null;
@@ -185,6 +217,9 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
                 children: [
                   _buildHeaderCard(),
                   const SizedBox(height: 18),
+                  if (selectedWallet == null)
+                    Text("Solde source $fromCurrency indisponible",
+                        style: const TextStyle(color: AppColors.textSoft)),
                   if (selectedWallet != null) ...[
                     const Text(
                       "Portefeuille source",
@@ -312,7 +347,7 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
                               const SizedBox(width: 10),
                               Expanded(
                                 child: Text(
-                                  "Taux applique : ${_rateText()}",
+                                  "Taux appliqué : ${_rateText()}${_referenceRate == null ? '' : '\nRéférence indicative : 1 USD = ${_referenceRate!.toStringAsFixed(2)} FC'}",
                                   style: const TextStyle(
                                     color: AppColors.darkText,
                                     fontWeight: FontWeight.w700,
@@ -392,7 +427,8 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
             children: [
               Row(
                 children: [
-                  Icon(Icons.currency_exchange_rounded, color: palette.accentStrong),
+                  Icon(Icons.currency_exchange_rounded,
+                      color: palette.accentStrong),
                   SizedBox(width: 8),
                   Text(
                     "MBONGO Change",
@@ -548,7 +584,9 @@ class _ExchangeMoneyScreenState extends ConsumerState<ExchangeMoneyScreen> {
               Expanded(
                 child: _previewBox(
                   "Montant recu",
-                  "${Money.symbol(toCurrency)} ${converted.toStringAsFixed(2)}",
+                  _ratesReady
+                      ? "${Money.symbol(toCurrency)} ${converted.toStringAsFixed(2)}"
+                      : "—",
                   toCurrency == 'CDF' ? palette.accent : palette.accentStrong,
                 ),
               ),

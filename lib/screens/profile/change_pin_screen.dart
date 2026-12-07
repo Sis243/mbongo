@@ -1,15 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/storage/app_storage.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../features/auth/presentation/auth_notifier.dart';
-import '../../services/auth_service.dart';
 import '../../widgets/common/app_scaffold.dart';
 
 class ChangePinScreen extends ConsumerStatefulWidget {
-  const ChangePinScreen({super.key});
+  final bool requiredChange;
+  const ChangePinScreen({super.key, this.requiredChange = false});
 
   @override
   ConsumerState<ChangePinScreen> createState() => _ChangePinScreenState();
@@ -60,16 +59,11 @@ class _ChangePinScreenState extends ConsumerState<ChangePinScreen> {
             newPin: newPin,
           );
 
-      // Mettre à jour les credentials biométriques avec le nouveau PIN
-      final creds = await AppStorage().getBioCredentials();
-      final bioEnabled = await AuthService.isBiometricEnabled();
-      if (bioEnabled && creds.phone != null && creds.phone!.isNotEmpty) {
-        await AppStorage().saveBioCredentials(creds.phone!, newPin);
-      }
-
       if (!mounted) return;
-      _toast('Code PIN mis à jour. La biométrie utilise désormais votre nouveau PIN.');
-      Navigator.pop(context);
+      _toast('Code PIN mis à jour. Reconnectez-vous pour continuer.');
+      if (!widget.requiredChange && Navigator.canPop(context)) {
+        Navigator.pop(context);
+      }
     } catch (e) {
       if (!mounted) return;
       _toast(e.toString());
@@ -93,6 +87,11 @@ class _ChangePinScreenState extends ConsumerState<ChangePinScreen> {
       secondaryParticleColor: palette.accent,
       child: ListView(
         children: [
+          if (widget.requiredChange)
+            const Padding(
+                padding: EdgeInsets.only(bottom: 16),
+                child: Text(
+                    'Première connexion : remplacez le PIN initial fourni par votre administration par votre propre PIN.')),
           _header(),
           const SizedBox(height: 18),
           _stepBoard(),

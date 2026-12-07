@@ -1,9 +1,22 @@
-import { Body, Controller, Delete, Get, Param, Post, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Post,
+  UseGuards,
+} from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/current-user.decorator';
 import type { JwtRequestUser } from '../auth/auth.types';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
-import { CreateTontineDto } from './dto/tontine.dto';
+import {
+  CreateTontineDto,
+  ContributeDto,
+  JoinTontineDto,
+  BeneficiaryOrderDto,
+} from './dto/tontine.dto';
 import { TontineService } from './tontine.service';
 
 @ApiTags('Tontines')
@@ -18,6 +31,16 @@ export class TontineController {
     return this.tontineService.create(user.userId, dto);
   }
 
+  @Post('quote')
+  quote(@Body() dto: CreateTontineDto) {
+    return this.tontineService.quote(dto);
+  }
+
+  @Get('invitation/:code')
+  invitation(@Param('code') code: string) {
+    return this.tontineService.invitation(code);
+  }
+
   @Get()
   findMine(@CurrentUser() user: JwtRequestUser) {
     return this.tontineService.findMine(user.userId);
@@ -29,8 +52,8 @@ export class TontineController {
   }
 
   @Post('join')
-  join(@Body() body: { inviteCode: string }, @CurrentUser() user: JwtRequestUser) {
-    return this.tontineService.join(body.inviteCode, user.userId);
+  join(@Body() body: JoinTontineDto, @CurrentUser() user: JwtRequestUser) {
+    return this.tontineService.join(body.inviteCode, user.userId, body);
   }
 
   @Post(':id/start')
@@ -38,14 +61,23 @@ export class TontineController {
     return this.tontineService.start(id, user.userId);
   }
 
+  @Post(':id/order')
+  setOrder(@Param('id') id: string, @CurrentUser() user: JwtRequestUser, @Body() body: BeneficiaryOrderDto) {
+    return this.tontineService.setOrder(id, user.userId, body.userIds);
+  }
+
   @Post(':id/contribute')
-  contribute(@Param('id') id: string, @CurrentUser() user: JwtRequestUser) {
-    return this.tontineService.contribute(id, user.userId);
+  contribute(
+    @Param('id') id: string,
+    @CurrentUser() user: JwtRequestUser,
+    @Body() body: ContributeDto,
+  ) {
+    return this.tontineService.contribute(id, user.userId, body.roundId, body.amount, body.idempotencyKey);
   }
 
   @Post(':id/check-overdue')
-  checkOverdue(@Param('id') id: string) {
-    return this.tontineService.checkOverdueRounds(id);
+  checkOverdue(@Param('id') id: string, @CurrentUser() user: JwtRequestUser) {
+    return this.tontineService.checkOverdueRounds(id, user.userId);
   }
 
   @Delete(':id')

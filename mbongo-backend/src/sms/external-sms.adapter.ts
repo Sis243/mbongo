@@ -23,12 +23,13 @@ export class ExternalSmsAdapter implements SmsAdapter {
 
   async send(to: string, message: string): Promise<void> {
     if (!this.apiKey || !this.apiUrl) {
-      this.logger.warn(`[SMS-STUB] to=${to} | "${message}"`);
-      return;
+      this.logger.warn('Service SMS non configuré ; aucun envoi');
+      throw new Error('Service SMS non configuré');
     }
 
     const resp = await fetch(this.apiUrl, {
       method: 'POST',
+      signal: AbortSignal.timeout(15000),
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${this.apiKey}`,
@@ -41,11 +42,10 @@ export class ExternalSmsAdapter implements SmsAdapter {
     });
 
     if (!resp.ok) {
-      const text = await resp.text().catch(() => '');
-      this.logger.error(`Digi Dream SMS failed: ${resp.status} ${text}`);
+      this.logger.error(`Digi Dream SMS failed: ${resp.status}`);
       throw new Error(`SMS send failed: ${resp.status}`);
     }
 
-    this.logger.log(`SMS sent to ${to}`);
+    this.logger.log('SMS accepté par le service');
   }
 }

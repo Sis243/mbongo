@@ -6,6 +6,7 @@ import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { CreateUserDto } from './dto/create-user.dto';
 import { UsersService } from './users.service';
 import { PrismaService } from '../prisma/prisma.service';
+import { PushTokenDto } from './dto/push-token.dto';
 
 @ApiTags('Users')
 @ApiBearerAuth('access-token')
@@ -19,6 +20,25 @@ export class UsersController {
   @Post()
   create(@Body() body: CreateUserDto) {
     return this.usersService.createUser(body);
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Patch('me/push-token')
+  async registerPushToken(@CurrentUser() user: JwtRequestUser, @Body() body: PushTokenDto) {
+    // A device changing accounts must no longer receive the previous account's alerts.
+    await this.prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${body.token}))`;
+      await tx.user.updateMany({ where: { fcmToken: body.token, id: { not: user.userId } }, data: { fcmToken: null } });
+      await tx.user.update({ where: { id: user.userId }, data: { fcmToken: body.token }, select: { id: true } });
+    });
+    return { registered: true };
+  }
+
+  @UseGuards(JwtAuthGuard)
+  @Post('me/push-token/remove')
+  async removePushToken(@CurrentUser() user: JwtRequestUser, @Body() body: PushTokenDto) {
+    await this.prisma.user.updateMany({ where: { id: user.userId, fcmToken: body.token }, data: { fcmToken: null } });
+    return { removed: true };
   }
 
   @UseGuards(JwtAuthGuard)

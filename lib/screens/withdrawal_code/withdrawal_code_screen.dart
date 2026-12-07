@@ -7,20 +7,30 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/dio_client.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
+import '../../core/utils/money.dart';
+import '../../models/cash_agent_option.dart';
+import '../../services/cash_operation_session.dart';
+import '../../widgets/common/cash_fee_confirmation.dart';
 import '../../widgets/common/app_scaffold.dart';
+import '../../widgets/common/transaction_confirm_sheet.dart';
 
 class WithdrawalCodeScreen extends ConsumerStatefulWidget {
   final double? initialAmount;
-  const WithdrawalCodeScreen({super.key, this.initialAmount});
+  final String currency;
+  final CashAgentOption? agent;
+  const WithdrawalCodeScreen(
+      {super.key, this.initialAmount, this.currency = 'CDF', this.agent});
 
   @override
-  ConsumerState<WithdrawalCodeScreen> createState() => _WithdrawalCodeScreenState();
+  ConsumerState<WithdrawalCodeScreen> createState() =>
+      _WithdrawalCodeScreenState();
 }
 
 class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
   final _amountCtrl = TextEditingController();
   final _phoneCtrl = TextEditingController();
   bool _loading = false;
+  final _operation = CashOperationSession();
   Map<String, dynamic>? _generatedCode;
   Timer? _countdownTimer;
   Duration _remaining = Duration.zero;
@@ -29,7 +39,7 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
   void initState() {
     super.initState();
     if (widget.initialAmount != null && widget.initialAmount! > 0) {
-      _amountCtrl.text = widget.initialAmount!.toStringAsFixed(0);
+      _amountCtrl.text = widget.initialAmount!.toStringAsFixed(2);
     }
   }
 
@@ -42,19 +52,47 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
   }
 
   Future<void> _generate() async {
-    final amountText = _amountCtrl.text.trim().replaceAll(' ', '').replaceAll(',', '');
-    final amount = double.tryParse(amountText);
-    if (amount == null || amount < 500) {
-      _snack('Montant minimum : 500 CDF');
+    if (_loading) return;
+    final amount = Money.parse(_amountCtrl.text);
+    if (amount == null || (widget.currency == 'CDF' && amount < 500)) {
+      _snack(widget.currency == 'CDF'
+          ? 'Montant minimum : 500,00 CDF. Deux décimales maximum.'
+          : 'Saisissez un montant valide avec deux décimales maximum.');
       return;
     }
     final recipientPhone = _phoneCtrl.text.trim();
     setState(() => _loading = true);
     try {
       final client = ref.read(dioClientProvider);
-      final body = <String, dynamic>{'amount': amount, 'currency': 'CDF'};
-      if (recipientPhone.isNotEmpty) body['recipientPhone'] = recipientPhone;
-      final resp = await client.post('/transactions/withdrawal-code/generate', body);
+      final body = <String, dynamic>{
+        'amount': amount,
+        'currency': widget.currency,
+        if (widget.agent != null) 'agentId': widget.agent!.id,
+        if (widget.agent == null && recipientPhone.isNotEmpty)
+          'recipientPhone': recipientPhone,
+      };
+      final quote = await _operation.prepare(
+          client, '/transactions/withdrawal-code/quote', body);
+      if (!mounted) return;
+      final confirmed =
+          await confirmCashFees(context, quote, withdrawal: true, extraRows: [
+        if (widget.agent != null)
+          ConfirmRow(
+              label: 'Agent enregistré',
+              value:
+                  '${widget.agent!.name} (${widget.agent!.phone ?? widget.agent!.code})'),
+      ]);
+      if (!confirmed || !mounted) return;
+      final resp = await _operation.submit(
+          client, '/transactions/withdrawal-code/generate');
+      if (resp['status'] != 'PENDING' ||
+          !DateTime.parse(resp['expiresAt'] as String)
+              .isAfter(DateTime.now())) {
+        _operation.reset();
+        throw StateError(
+            'Ce code est déjà utilisé, annulé ou expiré. Consultez votre historique.');
+      }
+      if (!mounted) return;
       final expiresAt = DateTime.parse(resp['expiresAt'] as String);
       setState(() {
         _generatedCode = Map<String, dynamic>.from(resp as Map);
@@ -62,6 +100,7 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
       });
       _startCountdown(expiresAt);
     } catch (e) {
+      if (!mounted) return;
       _snack(e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -86,7 +125,12 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
 
   void _reset() {
     _countdownTimer?.cancel();
-    setState(() { _generatedCode = null; _amountCtrl.clear(); _remaining = Duration.zero; });
+    setState(() {
+      _generatedCode = null;
+      _operation.reset();
+      _amountCtrl.clear();
+      _remaining = Duration.zero;
+    });
   }
 
   void _snack(String msg) =>
@@ -105,7 +149,10 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
 
     return AppScaffold(
       title: 'Code de retrait',
-      child: _generatedCode != null ? _buildCodeView(palette) : _buildForm(palette),
+      child: SingleChildScrollView(
+          child: _generatedCode != null
+              ? _buildCodeView(palette)
+              : _buildForm(palette)),
     );
   }
 
@@ -128,16 +175,21 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
                 Row(children: [
                   Icon(Icons.qr_code_rounded, color: palette.accent),
                   const SizedBox(width: 10),
-                  Text('Retrait sans carte', style: TextStyle(
-                    color: palette.accent,
-                    fontWeight: FontWeight.w900,
-                    fontSize: 16,
-                  )),
+                  Expanded(
+                      child: Text('Retrait sans carte',
+                          style: TextStyle(
+                            color: palette.accent,
+                            fontWeight: FontWeight.w900,
+                            fontSize: 16,
+                          ))),
                 ]),
                 const SizedBox(height: 8),
-                const Text(
-                  'Générez un code à 6 chiffres valable 2 heures. Donnez-le à un agent MBONGO ou tapez-le au DAB pour retirer du cash.',
-                  style: TextStyle(color: AppColors.textSoft, fontSize: 13, height: 1.5),
+                Text(
+                  widget.agent == null
+                      ? 'Générez un code à 6 chiffres valable 2 heures. Présentez-le à un agent MBONGO habilité pour retirer des espèces.'
+                      : 'Retrait auprès de ${widget.agent!.name} (${widget.agent!.phone ?? widget.agent!.code}). Seul cet agent pourra valider votre code. Le débit intervient lors de sa validation.',
+                  style: const TextStyle(
+                      color: AppColors.textSoft, fontSize: 13, height: 1.5),
                 ),
               ],
             ),
@@ -145,32 +197,38 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
           const SizedBox(height: 24),
           TextField(
             controller: _amountCtrl,
-            keyboardType: TextInputType.number,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
             autofocus: true,
-            decoration: const InputDecoration(
-              labelText: 'Montant à retirer (CDF)',
-              prefixIcon: Icon(Icons.payments_rounded),
+            decoration: InputDecoration(
+              labelText: 'Montant à retirer (${widget.currency})',
+              prefixIcon: const Icon(Icons.payments_rounded),
               hintText: 'ex. 50000',
             ),
           ),
           const SizedBox(height: 14),
-          TextField(
-            controller: _phoneCtrl,
-            keyboardType: TextInputType.phone,
-            decoration: const InputDecoration(
-              labelText: 'Envoyer à (optionnel)',
-              prefixIcon: Icon(Icons.person_pin_rounded),
-              hintText: '0970000099 — le code lui sera envoyé par SMS',
-              helperText: 'Laissez vide pour recevoir le code sur votre propre numéro',
+          if (widget.agent == null)
+            TextField(
+              controller: _phoneCtrl,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(
+                labelText: 'Envoyer à (optionnel)',
+                prefixIcon: Icon(Icons.person_pin_rounded),
+                hintText: '0970000099 — le code lui sera envoyé par SMS',
+                helperText:
+                    'Laissez vide pour recevoir le code sur votre propre numéro',
+              ),
             ),
-          ),
           const SizedBox(height: 24),
           SizedBox(
             height: 54,
             child: ElevatedButton.icon(
               onPressed: _loading ? null : _generate,
               icon: _loading
-                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2.4, color: Colors.white))
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2.4, color: Colors.white))
                   : const Icon(Icons.generating_tokens_rounded),
               label: Text(_loading ? 'Génération...' : 'Générer le code'),
             ),
@@ -196,18 +254,31 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 colors: expired
-                    ? [AppColors.muted.withValues(alpha: 0.3), AppColors.muted.withValues(alpha: 0.1)]
-                    : [palette.accent.withValues(alpha: 0.15), palette.accent.withValues(alpha: 0.04)],
+                    ? [
+                        AppColors.muted.withValues(alpha: 0.3),
+                        AppColors.muted.withValues(alpha: 0.1)
+                      ]
+                    : [
+                        palette.accent.withValues(alpha: 0.15),
+                        palette.accent.withValues(alpha: 0.04)
+                      ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(24),
-              border: Border.all(color: expired ? AppColors.muted.withValues(alpha: 0.3) : palette.accent.withValues(alpha: 0.3)),
+              border: Border.all(
+                  color: expired
+                      ? AppColors.muted.withValues(alpha: 0.3)
+                      : palette.accent.withValues(alpha: 0.3)),
             ),
             child: Column(
               children: [
                 Text(
-                  expired ? 'CODE EXPIRÉ' : (_phoneCtrl.text.trim().isNotEmpty ? 'CODE ENVOYÉ À ${_phoneCtrl.text.trim()}' : 'VOTRE CODE'),
+                  expired
+                      ? 'CODE EXPIRÉ'
+                      : (_phoneCtrl.text.trim().isNotEmpty
+                          ? 'CODE ENVOYÉ À ${_phoneCtrl.text.trim()}'
+                          : 'VOTRE CODE'),
                   style: TextStyle(
                     color: expired ? AppColors.muted : palette.accent,
                     fontSize: 11,
@@ -222,13 +293,21 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: code.split('').asMap().entries.map((e) {
                     return Container(
-                      margin: EdgeInsets.only(left: e.key == 3 ? 12 : 4, right: 4),
-                      width: 42,
+                      margin:
+                          EdgeInsets.only(left: e.key == 3 ? 12 : 4, right: 4),
+                      width: ((MediaQuery.sizeOf(context).width - 160) / 6)
+                          .clamp(18, 42)
+                          .toDouble(),
                       height: 54,
                       decoration: BoxDecoration(
-                        color: expired ? AppColors.muted.withValues(alpha: 0.1) : palette.panel,
+                        color: expired
+                            ? AppColors.muted.withValues(alpha: 0.1)
+                            : palette.panel,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: expired ? AppColors.muted.withValues(alpha: 0.3) : palette.accent.withValues(alpha: 0.4)),
+                        border: Border.all(
+                            color: expired
+                                ? AppColors.muted.withValues(alpha: 0.3)
+                                : palette.accent.withValues(alpha: 0.4)),
                       ),
                       alignment: Alignment.center,
                       child: Text(
@@ -245,7 +324,10 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
                 ),
                 const SizedBox(height: 20),
                 Text(
-                  'CDF ${amount.toStringAsFixed(0).replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ' ')}',
+                  Money.format(
+                      amount,
+                      _generatedCode!['currency']?.toString() ??
+                          widget.currency),
                   style: const TextStyle(
                     color: AppColors.text,
                     fontSize: 22,
@@ -253,24 +335,36 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                Text(
+                    'Frais : ${Money.format((_generatedCode!['fee'] as num).toDouble(), widget.currency)}'),
+                Text(
+                    'Total wallet : ${Money.format((_generatedCode!['total'] as num).toDouble(), widget.currency)}'),
                 if (!expired)
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.timer_rounded, size: 16, color: _remaining.inMinutes < 10 ? AppColors.orange : AppColors.textSoft),
+                      Icon(Icons.timer_rounded,
+                          size: 16,
+                          color: _remaining.inMinutes < 10
+                              ? AppColors.orange
+                              : AppColors.textSoft),
                       const SizedBox(width: 6),
-                      Text(
+                      Flexible(
+                          child: Text(
                         'Expire dans ${_formatDuration(_remaining)}',
                         style: TextStyle(
-                          color: _remaining.inMinutes < 10 ? AppColors.orange : AppColors.textSoft,
+                          color: _remaining.inMinutes < 10
+                              ? AppColors.orange
+                              : AppColors.textSoft,
                           fontWeight: FontWeight.w700,
                           fontSize: 13,
                         ),
-                      ),
+                      )),
                     ],
                   )
                 else
-                  const Text('Ce code n\'est plus valide.', style: TextStyle(color: AppColors.muted, fontSize: 13)),
+                  const Text('Ce code n\'est plus valide.',
+                      style: TextStyle(color: AppColors.muted, fontSize: 13)),
               ],
             ),
           ),
@@ -291,8 +385,11 @@ class _WithdrawalCodeScreenState extends ConsumerState<WithdrawalCodeScreen> {
             child: TextButton.icon(
               onPressed: _reset,
               icon: const Icon(Icons.refresh_rounded, size: 18),
-              label: Text(expired ? 'Générer un nouveau code' : 'Annuler et retour'),
-              style: TextButton.styleFrom(foregroundColor: expired ? palette.accent : AppColors.muted),
+              label: Text(expired
+                  ? 'Générer un nouveau code'
+                  : 'Retour aux informations'),
+              style: TextButton.styleFrom(
+                  foregroundColor: expired ? palette.accent : AppColors.muted),
             ),
           ),
         ],

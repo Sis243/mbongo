@@ -2,6 +2,8 @@ import { BadRequestException } from '@nestjs/common';
 import { KycService } from './kyc.service';
 
 describe('KycService submit', () => {
+  const sample = () => { const buffer = Buffer.from('%PDF-1.7'); return { buffer, size: buffer.length, mimetype: 'application/pdf', originalname: 'fixture.pdf', fieldname: 'front' }; };
+  beforeEach(() => { delete process.env.FIREBASE_SERVICE_ACCOUNT; });
   const createService = (latestStatus?: string) => {
     const submission = {
       id: 'kyc-1',
@@ -21,6 +23,7 @@ describe('KycService submit', () => {
     };
 
     const prisma = {
+      user: { findUnique: jest.fn().mockResolvedValue(null) },
       kycSubmission: {
         findFirst: jest.fn().mockResolvedValue(latestStatus ? { status: latestStatus } : null),
       },
@@ -34,10 +37,7 @@ describe('KycService submit', () => {
   it('creates a first KYC submission', async () => {
     const { service, tx } = createService();
 
-    await service.submit('user-1', {
-      documentType: ' Passeport ',
-      frontUrl: ' https://files/front.jpg ',
-    });
+    await service.submitUpload('user-1', 'Passeport', { front: sample(), selfie: sample() });
 
     expect(tx.kycSubmission.create).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -51,20 +51,22 @@ describe('KycService submit', () => {
     expect(tx.auditLog.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
-          action: 'KYC_SUBMITTED',
+          action: 'KYC_SUBMITTED_UPLOAD',
         }),
       }),
     );
+  });
+
+  it('refuses links instead of uploaded files', async () => {
+    const { service } = createService();
+    await expect(service.submit('user-1', { documentType: 'Passeport', frontUrl: 'https://example.invalid/front.jpg' })).rejects.toThrow('Téléversez');
   });
 
   it('blocks a duplicate pending KYC submission', async () => {
     const { service, tx } = createService('SUBMITTED');
 
     await expect(
-      service.submit('user-1', {
-        documentType: 'Passeport',
-        frontUrl: 'https://files/front.jpg',
-      }),
+      service.submitUpload('user-1', 'Passeport', { front: sample(), selfie: sample() }),
     ).rejects.toThrow(BadRequestException);
     expect(tx.kycSubmission.create).not.toHaveBeenCalled();
   });
@@ -73,10 +75,7 @@ describe('KycService submit', () => {
     const { service, tx } = createService('APPROVED');
 
     await expect(
-      service.submit('user-1', {
-        documentType: 'Passeport',
-        frontUrl: 'https://files/front.jpg',
-      }),
+      service.submitUpload('user-1', 'Passeport', { front: sample(), selfie: sample() }),
     ).rejects.toThrow('Votre verification KYC est deja validee');
     expect(tx.kycSubmission.create).not.toHaveBeenCalled();
   });
@@ -84,10 +83,7 @@ describe('KycService submit', () => {
   it('allows resubmission after rejection', async () => {
     const { service, tx } = createService('REJECTED');
 
-    await service.submit('user-1', {
-      documentType: 'Passeport',
-      frontUrl: 'https://files/front.jpg',
-    });
+    await service.submitUpload('user-1', 'Passeport', { front: sample(), selfie: sample() });
 
     expect(tx.kycSubmission.create).toHaveBeenCalledTimes(1);
   });

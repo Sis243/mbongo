@@ -1,3 +1,4 @@
+import '../widgets/common/cadeco_brand.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
@@ -188,14 +189,16 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                     ),
                   ),
                 ),
-                Center(
+                Align(
+                  alignment: const Alignment(0, -0.25),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Transform.translate(
                         offset: Offset(0, _logoLiftAnim.value),
                         child: Opacity(
-                          opacity: _fadeAnim.value,
+                          opacity: 0.4 + 0.6 * _fadeAnim.value,
                           child: Transform.rotate(
                             angle: _rotationAnim.value * math.pi,
                             child: Transform.scale(
@@ -225,9 +228,11 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                                     padding: const EdgeInsets.all(18),
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
-                                      color: Colors.white.withValues(alpha: 0.07),
+                                      color:
+                                          Colors.white.withValues(alpha: 0.07),
                                       border: Border.all(
-                                        color: Colors.white.withValues(alpha: 0.14),
+                                        color: Colors.white
+                                            .withValues(alpha: 0.14),
                                       ),
                                     ),
                                     child: Image.asset(
@@ -273,14 +278,6 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              SizedBox(height: 18),
-                              Text(
-                                'powered by CADECO',
-                                style: TextStyle(
-                                  color: Colors.white70,
-                                  fontSize: 15,
-                                ),
-                              ),
                             ],
                           ),
                         ),
@@ -297,6 +294,20 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
                         ),
                       ),
                     ],
+                  ),
+                ),
+                const Positioned.fill(
+                  child: SafeArea(
+                    minimum: EdgeInsets.only(bottom: 24),
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: CadecoBrand(
+                        key: ValueKey('splash-cadeco-brand'),
+                        width: 220,
+                        color: Colors.white,
+                        animate: false,
+                      ),
+                    ),
                   ),
                 ),
               ],

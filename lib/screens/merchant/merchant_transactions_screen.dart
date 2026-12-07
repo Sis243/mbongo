@@ -87,7 +87,7 @@ class _MerchantTransactionsScreenState
   Widget build(BuildContext context) {
     final palette = MbongoThemeController.current;
     final dataAsync = ref.watch(_merchantTxnsProvider);
-    final fmt = NumberFormat('#,##0', 'fr_FR');
+    final fmt = NumberFormat('#,##0.00', 'fr_FR');
 
     return Scaffold(
       backgroundColor: palette.shellBottom,

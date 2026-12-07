@@ -1,3 +1,4 @@
+import { AdminCreatePaymentLinkDto, ClosePaymentLinkDto } from '../payment-links/payment-link.dto';
 ﻿import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentAdmin } from '../admin-auth/decorators/current-admin.decorator';
@@ -6,9 +7,11 @@ import { AdminPermissionGuard } from '../admin-auth/guards/admin-permission.guar
 import { AdminJwtGuard } from '../admin-auth/guards/admin-jwt.guard';
 import type { AdminJwtPayload } from '../admin-auth/admin-auth.types';
 import { ZodValidationPipe } from '../common/pipes/zod-validation.pipe';
+import { UpdateTransactionFeeDto } from './dto/update-transaction-fee.dto';
 import { AssignMerchantRoleDto } from './dto/assign-merchant-role.dto';
 import { CreateDisputeDto } from './dto/create-dispute.dto';
 import { CreateAdminUserDto } from './dto/create-admin-user.dto';
+import { ChangeAdminPinDto } from './dto/change-admin-pin.dto';
 import { CreateAdminVirtualCardDto } from './dto/create-admin-virtual-card.dto';
 import { OnboardTerminalDto } from './dto/onboard-terminal.dto';
 import { reviewKycSchema, type ReviewKycDto } from './dto/review-kyc.dto';
@@ -26,8 +29,11 @@ import { UpsertAdminRoleDto } from './dto/upsert-admin-role.dto';
 import { UpsertCashAgentDto } from './dto/upsert-cash-agent.dto';
 import { UpsertMerchantDto } from './dto/upsert-merchant.dto';
 import { BackofficeService } from './backoffice.service';
+import { UpdateExchangeRatesDto } from './dto/update-exchange-rates.dto';
+import { reviewDocumentSchema, type ReviewDocumentDto } from './dto/review-document.dto';
 import { FaqService } from '../faq/faq.service';
 import { SupportService } from '../support/support.service';
+import { CreateClientDto } from './dto/create-client.dto';
 
 @ApiTags('Backoffice')
 @ApiBearerAuth('access-token')
@@ -74,6 +80,12 @@ export class BackofficeController {
     return this.backofficeService.updateUserStatus(id, body, admin);
   }
 
+  @Post('users')
+  @RequireAdminPermissions('MANAGE_USERS')
+  createClient(@Body() body: CreateClientDto, @CurrentAdmin() admin: AdminJwtPayload) {
+    return this.backofficeService.createClient(body, admin);
+  }
+
   @Post('users/:id/reset-pin')
   @RequireAdminPermissions('MANAGE_USERS')
   resetUserPin(
@@ -101,16 +113,29 @@ export class BackofficeController {
 
   @Get('kyc')
   @RequireAdminPermissions('REVIEW_KYC')
-  listKycSubmissions(@Query('page') page?: string, @Query('limit') limit?: string) {
+  listKycSubmissions(@CurrentAdmin() admin: AdminJwtPayload, @Query('page') page?: string, @Query('limit') limit?: string) {
     const p = page ? parseInt(page, 10) : undefined;
     const l = limit ? parseInt(limit, 10) : undefined;
-    return this.backofficeService.listKycSubmissions(p, l);
+    return this.backofficeService.listKycSubmissions(p, l, admin.sub);
   }
 
   @Get('kyc/:id')
   @RequireAdminPermissions('REVIEW_KYC')
-  getKycSubmission(@Param('id') id: string) {
-    return this.backofficeService.getKycSubmission(id);
+  getKycSubmission(@Param('id') id: string, @CurrentAdmin() admin: AdminJwtPayload) {
+    return this.backofficeService.getKycSubmission(id, admin.sub);
+  }
+
+  @Get('kyc/:id/documents/:documentId')
+  @RequireAdminPermissions('REVIEW_KYC')
+  getKycDocument(@Param('id') id: string, @Param('documentId') documentId: string, @CurrentAdmin() admin: AdminJwtPayload) {
+    return this.backofficeService.getKycDocument(id, documentId, admin.sub);
+  }
+
+  @Patch('kyc/:id/documents/:documentId/review')
+  @RequireAdminPermissions('REVIEW_KYC')
+  reviewKycDocument(@Param('id') id: string, @Param('documentId') documentId: string,
+    @Body(new ZodValidationPipe(reviewDocumentSchema)) body: ReviewDocumentDto, @CurrentAdmin() admin: AdminJwtPayload) {
+    return this.backofficeService.markKycDocument(id, documentId, body.status, body.status === 'REJECTED' ? body.reason : undefined, admin);
   }
 
   @Patch('kyc/:id/review')
@@ -175,6 +200,16 @@ export class BackofficeController {
     return this.backofficeService.updateCurrency(id, body);
   }
 
+  @Get('exchange-rates/configuration')
+  @RequireAdminPermissions('MANAGE_SETTINGS')
+  getExchangeRates() { return this.backofficeService.getExchangeRates(); }
+
+  @Put('exchange-rates/configuration')
+  @RequireAdminPermissions('MANAGE_SETTINGS')
+  updateExchangeRates(@Body() body: UpdateExchangeRatesDto, @CurrentAdmin() admin: AdminJwtPayload) {
+    return this.backofficeService.updateExchangeRates(body, admin);
+  }
+
   @Get('fees')
   @RequireAdminPermissions('MANAGE_SETTINGS')
   listFees() {
@@ -185,16 +220,7 @@ export class BackofficeController {
   @RequireAdminPermissions('MANAGE_SETTINGS')
   updateFee(
     @Param('id') id: string,
-    @Body() body: {
-      fixedFee?: number;
-      percentFee?: number;
-      minAmount?: number;
-      maxAmount?: number;
-      dailyLimit?: number;
-      monthlyLimit?: number;
-      agentFixedCommission?: number;
-      agentPercentCommission?: number;
-    },
+    @Body() body: UpdateTransactionFeeDto,
   ) {
     return this.backofficeService.updateFee(id, body);
   }
@@ -465,7 +491,7 @@ export class BackofficeController {
   @Post('payment-links')
   @RequireAdminPermissions('MANAGE_SETTINGS')
   createPaymentLink(
-    @Body() body: { title: string; amount: number; currency?: string; description?: string; expiresAt?: string },
+    @Body() body: AdminCreatePaymentLinkDto,
     @CurrentAdmin() admin: AdminJwtPayload,
   ) {
     return this.backofficeService.createPaymentLink(body, admin);
@@ -473,7 +499,7 @@ export class BackofficeController {
 
   @Patch('payment-links/:id')
   @RequireAdminPermissions('MANAGE_SETTINGS')
-  updatePaymentLink(@Param('id') id: string, @Body() body: { status?: string }) {
+  updatePaymentLink(@Param('id') id: string, @Body() body: ClosePaymentLinkDto) {
     return this.backofficeService.updatePaymentLink(id, body);
   }
 
@@ -567,7 +593,7 @@ export class BackofficeController {
   @Post('admin/me/change-pin')
   changeMyPin(
     @CurrentAdmin() admin: AdminJwtPayload,
-    @Body() body: { currentPin: string; newPin: string },
+    @Body() body: ChangeAdminPinDto,
   ) {
     return this.backofficeService.changeAdminPin(admin.sub, body.currentPin, body.newPin);
   }
@@ -715,7 +741,7 @@ export class BackofficeController {
   // ── Support tickets ───────────────────────────────────────────────────────
 
   @Get('support-tickets')
-  @RequireAdminPermissions('VIEW_DASHBOARD')
+  @RequireAdminPermissions('MANAGE_SUPPORT')
   listSupportTickets(
     @Query('page') page?: string,
     @Query('status') status?: string,
@@ -724,19 +750,19 @@ export class BackofficeController {
   }
 
   @Get('support-tickets/stats')
-  @RequireAdminPermissions('VIEW_DASHBOARD')
+  @RequireAdminPermissions('MANAGE_SUPPORT')
   supportTicketStats() {
     return this.supportService.countByStatus();
   }
 
   @Get('support-tickets/:id')
-  @RequireAdminPermissions('VIEW_DASHBOARD')
+  @RequireAdminPermissions('MANAGE_SUPPORT')
   getSupportTicket(@Param('id') id: string) {
     return this.supportService.getTicketAdmin(id);
   }
 
   @Post('support-tickets/:id/reply')
-  @RequireAdminPermissions('VIEW_DASHBOARD')
+  @RequireAdminPermissions('MANAGE_SUPPORT')
   adminReply(
     @Param('id') id: string,
     @Body() body: { content: string },
@@ -747,7 +773,7 @@ export class BackofficeController {
   }
 
   @Patch('support-tickets/:id/status')
-  @RequireAdminPermissions('VIEW_DASHBOARD')
+  @RequireAdminPermissions('MANAGE_SUPPORT')
   updateSupportStatus(
     @Param('id') id: string,
     @Body() body: { status: 'OPEN' | 'IN_PROGRESS' | 'CLOSED' },

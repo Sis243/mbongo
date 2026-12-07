@@ -2,13 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/dio_client.dart';
+import '../../core/utils/money.dart';
 import '../../core/theme/app_colors.dart';
 import '../../core/theme/mbongo_theme.dart';
 import '../../features/wallet/presentation/wallet_notifier.dart';
 import '../../widgets/common/mbongo_money_particles.dart';
 import '../../widgets/common/mbongo_sub_app_bar.dart';
 
-final _ratesProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
+final _ratesProvider = FutureProvider.autoDispose<List<Map<String, dynamic>>>((ref) async {
   final client = ref.read(dioClientProvider);
   final resp = await client.get('/merchant/currencies');
   final list = resp['data'] ?? resp;
@@ -22,7 +23,8 @@ class ExchangeRatesScreen extends ConsumerStatefulWidget {
   const ExchangeRatesScreen({super.key});
 
   @override
-  ConsumerState<ExchangeRatesScreen> createState() => _ExchangeRatesScreenState();
+  ConsumerState<ExchangeRatesScreen> createState() =>
+      _ExchangeRatesScreenState();
 }
 
 class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
@@ -38,7 +40,7 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
   }
 
   void _convert(List<Map<String, dynamic>> currencies) {
-    final amount = double.tryParse(fromCtrl.text.trim().replaceAll(',', '.')) ?? 0;
+    final amount = Money.parse(fromCtrl.text) ?? 0;
     if (amount <= 0) {
       setState(() => convertedResult = 0);
       return;
@@ -46,25 +48,25 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
 
     final fromC = currencies.firstWhere(
       (c) => c['code'] == fromCurrency,
-      orElse: () => {'rate': 1.0},
+      orElse: () => {'rate': 0.0},
     );
     final toC = currencies.firstWhere(
       (c) => c['code'] == toCurrency,
-      orElse: () => {'rate': 1.0},
+      orElse: () => {'rate': 0.0},
     );
 
-    final fromRate = ((fromC['rate'] ?? 1) as num).toDouble();
-    final toRate = ((toC['rate'] ?? 1) as num).toDouble();
+    final fromRate = ((fromC['rate'] ?? 0) as num).toDouble();
+    final toRate = ((toC['rate'] ?? 0) as num).toDouble();
 
-    // Convert to base (CDF) then to target
-    double result;
-    if (fromCurrency == 'CDF') {
-      result = amount / toRate;
-    } else if (toCurrency == 'CDF') {
-      result = amount * fromRate;
-    } else {
-      result = (amount * fromRate) / toRate;
+    // Currency rates are units per USD: source -> USD -> target.
+    if (!fromRate.isFinite ||
+        !toRate.isFinite ||
+        fromRate <= 0 ||
+        toRate <= 0) {
+      setState(() => convertedResult = 0);
+      return;
     }
+    final result = amount / fromRate * toRate;
 
     setState(() => convertedResult = result);
   }
@@ -73,7 +75,8 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
   Widget build(BuildContext context) {
     final palette = MbongoThemeController.current;
     final ratesAsync = ref.watch(_ratesProvider);
-    final walletCurrency = ref.watch(walletProvider).valueOrNull?.currency ?? 'CDF';
+    final walletCurrency =
+        ref.watch(walletProvider).valueOrNull?.currency ?? 'CDF';
 
     return Scaffold(
       backgroundColor: palette.shellBottom,
@@ -113,11 +116,14 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      const Icon(Icons.wifi_off_rounded, color: AppColors.muted, size: 48),
+                      const Icon(Icons.wifi_off_rounded,
+                          color: AppColors.muted, size: 48),
                       const SizedBox(height: 12),
                       const Text(
                         'Impossible de charger les taux.',
-                        style: TextStyle(color: AppColors.muted, fontWeight: FontWeight.w700),
+                        style: TextStyle(
+                            color: AppColors.muted,
+                            fontWeight: FontWeight.w700),
                       ),
                       const SizedBox(height: 14),
                       ElevatedButton(
@@ -128,9 +134,14 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
                   ),
                 ),
                 data: (currencies) {
-                  final codes = currencies.map((c) => c['code'].toString()).toList();
-                  if (!codes.contains(fromCurrency)) fromCurrency = codes.isNotEmpty ? codes[0] : 'CDF';
-                  if (!codes.contains(toCurrency) && codes.length > 1) toCurrency = codes[1];
+                  final codes =
+                      currencies.map((c) => c['code'].toString()).toList();
+                  if (!codes.contains(fromCurrency)) {
+                    fromCurrency = codes.isNotEmpty ? codes[0] : 'CDF';
+                  }
+                  if (!codes.contains(toCurrency) && codes.length > 1) {
+                    toCurrency = codes[1];
+                  }
 
                   return RefreshIndicator(
                     onRefresh: () => ref.refresh(_ratesProvider.future),
@@ -177,22 +188,27 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
         children: [
           Row(
             children: [
-              Icon(Icons.currency_exchange_rounded, color: palette.accentStrong),
+              Icon(Icons.currency_exchange_rounded,
+                  color: palette.accentStrong),
               const SizedBox(width: 8),
               const Text(
                 'Taux de change',
-                style: TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900),
+                style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 20,
+                    fontWeight: FontWeight.w900),
               ),
             ],
           ),
           const SizedBox(height: 12),
           const Text(
-            'Cours des devises',
-            style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
+            'Équivalences indicatives',
+            style: TextStyle(
+                color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: 6),
           const Text(
-            'Consultez les taux de change en temps reel et convertissez facilement entre les devises disponibles sur MBONGO.',
+            'Ces équivalences utilisent le taux de référence. Pour acheter ou vendre des dollars, consultez le taux appliqué dans Change devises avant de confirmer.',
             style: TextStyle(
               color: Color(0xFFE8EEF8),
               fontSize: 13.5,
@@ -217,7 +233,8 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppColors.border.withValues(alpha: 0.24)),
         boxShadow: const [
-          BoxShadow(color: AppColors.shadow, blurRadius: 14, offset: Offset(0, 7)),
+          BoxShadow(
+              color: AppColors.shadow, blurRadius: 14, offset: Offset(0, 7)),
         ],
       ),
       child: Column(
@@ -229,7 +246,10 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
               const SizedBox(width: 8),
               const Text(
                 'Convertisseur',
-                style: TextStyle(color: AppColors.darkText, fontSize: 16, fontWeight: FontWeight.w800),
+                style: TextStyle(
+                    color: AppColors.darkText,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800),
               ),
             ],
           ),
@@ -238,7 +258,10 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
             children: [
               Expanded(
                 child: _currencyDropdown(palette, codes, fromCurrency, (v) {
-                  if (v != null) setState(() => fromCurrency = v);
+                  if (v != null) {
+                    setState(() => fromCurrency = v);
+                    _convert(currencies);
+                  }
                 }),
               ),
               Padding(
@@ -260,14 +283,18 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
                         color: palette.accent.withValues(alpha: 0.14),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Icon(Icons.swap_horiz_rounded, color: palette.accent, size: 20),
+                      child: Icon(Icons.swap_horiz_rounded,
+                          color: palette.accent, size: 20),
                     ),
                   ),
                 ),
               ),
               Expanded(
                 child: _currencyDropdown(palette, codes, toCurrency, (v) {
-                  if (v != null) setState(() => toCurrency = v);
+                  if (v != null) {
+                    setState(() => toCurrency = v);
+                    _convert(currencies);
+                  }
                 }),
               ),
             ],
@@ -277,7 +304,8 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
             controller: fromCtrl,
             keyboardType: const TextInputType.numberWithOptions(decimal: true),
             onChanged: (_) => _convert(currencies),
-            style: const TextStyle(color: AppColors.text, fontWeight: FontWeight.w700),
+            style: const TextStyle(
+                color: AppColors.text, fontWeight: FontWeight.w700),
             decoration: InputDecoration(
               filled: true,
               fillColor: palette.panel,
@@ -285,10 +313,12 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
               hintText: '0.00',
               labelStyle: const TextStyle(color: AppColors.muted),
               hintStyle: const TextStyle(color: AppColors.muted),
-              prefixIcon: const Icon(Icons.payments_outlined, color: AppColors.primary),
+              prefixIcon:
+                  const Icon(Icons.payments_outlined, color: AppColors.primary),
               enabledBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(18),
-                borderSide: BorderSide(color: AppColors.border.withValues(alpha: 0.24)),
+                borderSide:
+                    BorderSide(color: AppColors.border.withValues(alpha: 0.24)),
               ),
               focusedBorder: OutlineInputBorder(
                 borderRadius: BorderRadius.circular(18),
@@ -304,7 +334,8 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
               decoration: BoxDecoration(
                 color: palette.accent.withValues(alpha: 0.12),
                 borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: palette.accent.withValues(alpha: 0.3)),
+                border:
+                    Border.all(color: palette.accent.withValues(alpha: 0.3)),
               ),
               child: Column(
                 children: [
@@ -365,7 +396,8 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
     );
   }
 
-  Widget _buildRatesCard(MbongoThemePalette palette, List<Map<String, dynamic>> currencies) {
+  Widget _buildRatesCard(
+      MbongoThemePalette palette, List<Map<String, dynamic>> currencies) {
     return Container(
       padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
@@ -373,7 +405,8 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
         borderRadius: BorderRadius.circular(22),
         border: Border.all(color: AppColors.border.withValues(alpha: 0.24)),
         boxShadow: const [
-          BoxShadow(color: AppColors.shadow, blurRadius: 14, offset: Offset(0, 7)),
+          BoxShadow(
+              color: AppColors.shadow, blurRadius: 14, offset: Offset(0, 7)),
         ],
       ),
       child: Column(
@@ -385,7 +418,10 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
               const SizedBox(width: 8),
               const Text(
                 'Toutes les devises',
-                style: TextStyle(color: AppColors.darkText, fontSize: 16, fontWeight: FontWeight.w800),
+                style: TextStyle(
+                    color: AppColors.darkText,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w800),
               ),
             ],
           ),
@@ -452,7 +488,9 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
                   Text(
                     rateLabel,
                     style: TextStyle(
-                      color: isDefault ? const Color(0xFFB8CDE8) : AppColors.darkMuted,
+                      color: isDefault
+                          ? const Color(0xFFB8CDE8)
+                          : AppColors.darkMuted,
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
                     ),
@@ -474,7 +512,8 @@ class _ExchangeRatesScreenState extends ConsumerState<ExchangeRatesScreen> {
               Text(
                 'par CDF',
                 style: TextStyle(
-                  color: isDefault ? const Color(0xFFB8CDE8) : AppColors.darkMuted,
+                  color:
+                      isDefault ? const Color(0xFFB8CDE8) : AppColors.darkMuted,
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
                 ),

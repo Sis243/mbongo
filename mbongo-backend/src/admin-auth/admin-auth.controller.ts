@@ -1,4 +1,4 @@
-﻿import { Body, Controller, Get, Headers, Ip, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Ip, Post, UseGuards } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import { IsString, Length, Matches, MinLength } from 'class-validator';
 import { CurrentAdmin } from './decorators/current-admin.decorator';
@@ -19,8 +19,7 @@ class ResetPinDto {
   token!: string;
 
   @IsString()
-  @Length(4, 8)
-  @Matches(/^[0-9]+$/)
+  @Length(8, 128)
   newPin!: string;
 }
 
@@ -33,8 +32,12 @@ class ConfirmTotpDto {
 
 class DisableTotpDto {
   @IsString()
-  @Length(4, 8)
+  @Length(6, 6)
   @Matches(/^[0-9]+$/)
+  token!: string;
+
+  @IsString()
+  @Length(1, 128)
   pin!: string;
 }
 
@@ -50,6 +53,12 @@ export class AdminAuthController {
     @Ip() ipAddress: string,
   ) {
     return this.adminAuthService.login(dto.phone, dto.pin, { userAgent, ipAddress }, dto.totpCode);
+  }
+
+  @UseGuards(AdminJwtGuard)
+  @Post('logout')
+  logout(@CurrentAdmin() admin: AdminJwtPayload) {
+    return this.adminAuthService.logout(admin.sub, admin.sid);
   }
 
   @UseGuards(AdminJwtGuard)
@@ -73,7 +82,7 @@ export class AdminAuthController {
   @UseGuards(AdminJwtGuard)
   @Post('totp/disable')
   disableTotp(@CurrentAdmin() admin: AdminJwtPayload, @Body() dto: DisableTotpDto) {
-    return this.adminAuthService.disableTotp(admin.sub, dto.pin);
+    return this.adminAuthService.disableTotp(admin.sub, dto.pin, dto.token);
   }
 
   @Post('forgot-pin')

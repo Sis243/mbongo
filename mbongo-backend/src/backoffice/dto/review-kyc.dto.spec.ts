@@ -17,6 +17,7 @@ describe('ReviewKycDto', () => {
     const result = reviewKycSchema.safeParse({
       status: 'REJECTED',
       rejectionReason: '  Document illisible  ',
+      rejectedDocumentIds: ['front'],
     });
 
     expect(result.success).toBe(true);

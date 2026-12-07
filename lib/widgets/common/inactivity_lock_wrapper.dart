@@ -29,6 +29,7 @@ class _InactivityLockWrapperState extends State<InactivityLockWrapper> {
   @override
   void dispose() {
     inactivityLock.removeListener(_onLockChanged);
+    inactivityLock.stop();
     super.dispose();
   }
 
@@ -45,8 +46,7 @@ class _InactivityLockWrapperState extends State<InactivityLockWrapper> {
       child: Stack(
         children: [
           widget.child,
-          if (inactivityLock.isLocked)
-            const _LockScreen(),
+          if (inactivityLock.isLocked) const _LockScreen(),
         ],
       ),
     );
@@ -98,7 +98,10 @@ class _LockScreenState extends ConsumerState<_LockScreen> {
   Future<void> _unlockWithPin() async {
     final pin = _pinCtrl.text.trim();
     if (pin.isEmpty) return;
-    setState(() { _loading = true; _error = null; });
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
 
     try {
       final creds = await AppStorage().getBioCredentials();
@@ -113,11 +116,17 @@ class _LockScreenState extends ConsumerState<_LockScreen> {
         inactivityLock.unlock();
       } else {
         if (!mounted) return;
-        setState(() { _loading = false; _error = 'Code PIN incorrect.'; });
+        setState(() {
+          _loading = false;
+          _error = 'Code PIN incorrect.';
+        });
       }
     } catch (_) {
       if (!mounted) return;
-      setState(() { _loading = false; _error = 'Erreur de vérification.'; });
+      setState(() {
+        _loading = false;
+        _error = 'Erreur de vérification.';
+      });
     }
   }
 
@@ -160,17 +169,24 @@ class _LockScreenState extends ConsumerState<_LockScreen> {
                     borderRadius: BorderRadius.circular(20),
                     border: Border.all(color: AppColors.border),
                   ),
-                  child: const Icon(Icons.lock_rounded, color: AppColors.gold, size: 34),
+                  child: const Icon(Icons.lock_rounded,
+                      color: AppColors.gold, size: 34),
                 ),
                 const SizedBox(height: 24),
                 const Text(
                   'Application verrouillée',
-                  style: TextStyle(color: AppColors.text, fontSize: 22, fontWeight: FontWeight.w900),
+                  style: TextStyle(
+                      color: AppColors.text,
+                      fontSize: 22,
+                      fontWeight: FontWeight.w900),
                 ),
                 const SizedBox(height: 8),
                 const Text(
                   'Entrez votre code PIN pour continuer',
-                  style: TextStyle(color: AppColors.textSoft, fontSize: 13, fontWeight: FontWeight.w600),
+                  style: TextStyle(
+                      color: AppColors.textSoft,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 32),
                 Container(
@@ -201,8 +217,10 @@ class _LockScreenState extends ConsumerState<_LockScreen> {
                           onPressed: _loading ? null : _unlockWithPin,
                           child: _loading
                               ? const SizedBox(
-                                  width: 20, height: 20,
-                                  child: CircularProgressIndicator(strokeWidth: 2.4))
+                                  width: 20,
+                                  height: 20,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2.4))
                               : const Text('Déverrouiller'),
                         ),
                       ),
@@ -220,10 +238,12 @@ class _LockScreenState extends ConsumerState<_LockScreen> {
                       const SizedBox(height: 16),
                       TextButton.icon(
                         onPressed: _loading ? null : _forceLogout,
-                        icon: const Icon(Icons.logout_rounded, size: 16, color: AppColors.muted),
+                        icon: const Icon(Icons.logout_rounded,
+                            size: 16, color: AppColors.muted),
                         label: const Text(
                           'Changer de compte',
-                          style: TextStyle(color: AppColors.muted, fontSize: 12.5),
+                          style:
+                              TextStyle(color: AppColors.muted, fontSize: 12.5),
                         ),
                       ),
                     ],

@@ -85,10 +85,14 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
     final selfiePath = await AuthService.getKycSelfiePath();
     final documentType = await AuthService.getKycDocumentType();
 
-    if (frontPath == null || frontPath.isEmpty || selfiePath == null || selfiePath.isEmpty) {
+    if (frontPath == null ||
+        frontPath.isEmpty ||
+        selfiePath == null ||
+        selfiePath.isEmpty) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Fichiers introuvables — reprendre le dossier.')),
+          const SnackBar(
+              content: Text('Fichiers introuvables — reprendre le dossier.')),
         );
       }
       return;
@@ -206,21 +210,23 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
                 _progressBand(statusColor, statusLabel),
                 const SizedBox(height: 12),
                 _infoBand('Statut', statusLabel, statusColor),
-                _infoBand(
-                  'Piece',
-                  _documentType.isEmpty ? 'A completer' : _documentType,
-                  AppColors.darkText,
-                ),
-                _infoBand(
-                  'Numero',
-                  _documentNumber.isEmpty ? 'A completer' : _documentNumber,
-                  AppColors.darkText,
-                ),
-                _infoBand(
-                  'Feuille',
-                  _sheetName.isEmpty ? 'A completer' : _sheetName,
-                  AppColors.darkText,
-                ),
+                if (_status != 'valide' && _status != 'refuse') ...[
+                  _infoBand(
+                    'Piece',
+                    _documentType.isEmpty ? 'A completer' : _documentType,
+                    AppColors.darkText,
+                  ),
+                  _infoBand(
+                    'Numero',
+                    _documentNumber.isEmpty ? 'A completer' : _documentNumber,
+                    AppColors.darkText,
+                  ),
+                  _infoBand(
+                    'Feuille',
+                    _sheetName.isEmpty ? 'A completer' : _sheetName,
+                    AppColors.darkText,
+                  ),
+                ],
                 if (_status == 'refuse' && _refusalReason.isNotEmpty)
                   _reasonCard(_refusalReason),
                 if (_uploadFailed) ...[
@@ -235,7 +241,8 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
                     ),
                     child: Row(
                       children: [
-                        const Icon(Icons.cloud_upload_rounded, color: AppColors.red, size: 22),
+                        const Icon(Icons.cloud_upload_rounded,
+                            color: AppColors.red, size: 22),
                         const SizedBox(width: 12),
                         const Expanded(
                           child: Text(
@@ -252,12 +259,16 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
                           onPressed: _retrying ? null : _retryUpload,
                           child: _retrying
                               ? const SizedBox(
-                                  width: 16, height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2, color: AppColors.red),
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2, color: AppColors.red),
                                 )
                               : const Text(
                                   'Réessayer',
-                                  style: TextStyle(color: AppColors.red, fontWeight: FontWeight.w900),
+                                  style: TextStyle(
+                                      color: AppColors.red,
+                                      fontWeight: FontWeight.w900),
                                 ),
                         ),
                       ],
@@ -265,15 +276,16 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
                   ),
                 ],
                 const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(child: _thumb('Selfie', _selfie)),
-                    const SizedBox(width: 10),
-                    Expanded(child: _thumb('Recto', _front)),
-                    const SizedBox(width: 10),
-                    Expanded(child: _thumb('Verso', _back)),
-                  ],
-                ),
+                if (_status != 'valide' && _status != 'refuse')
+                  Row(
+                    children: [
+                      Expanded(child: _thumb('Selfie', _selfie)),
+                      const SizedBox(width: 10),
+                      Expanded(child: _thumb('Recto', _front)),
+                      const SizedBox(width: 10),
+                      Expanded(child: _thumb('Verso', _back)),
+                    ],
+                  ),
                 const SizedBox(height: 16),
                 if (_status == 'valide')
                   Container(
@@ -309,7 +321,7 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
                               ),
                               SizedBox(height: 4),
                               Text(
-                                'Toutes les operations sont debloquees.',
+                                'Votre identité a été validée. Les pièces restent confidentielles dans le back-office.',
                                 style: TextStyle(
                                   color: AppColors.muted,
                                   fontSize: 12.5,
@@ -330,7 +342,8 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
                         await Navigator.push(
                           context,
                           MaterialPageRoute(
-                            builder: (_) => const RegisterScreen(resumeKyc: true),
+                            builder: (_) =>
+                                const RegisterScreen(resumeKyc: true),
                           ),
                         );
                         if (!mounted) return;
@@ -534,7 +547,7 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           const Text(
-            'Motif de refus',
+            'À corriger dans votre dossier',
             style: TextStyle(
               color: AppColors.text,
               fontWeight: FontWeight.w900,
@@ -554,17 +567,22 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
   }
 
   void _showFullImage(File file) {
-    Navigator.push(context, MaterialPageRoute(
-      builder: (_) => Scaffold(
-        backgroundColor: Colors.black,
-        appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white, title: const Text('Aperçu')),
-        body: InteractiveViewer(
-          minScale: 0.5,
-          maxScale: 5.0,
-          child: Center(child: Image.file(file, fit: BoxFit.contain)),
-        ),
-      ),
-    ));
+    Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => Scaffold(
+            backgroundColor: Colors.black,
+            appBar: AppBar(
+                backgroundColor: Colors.black,
+                foregroundColor: Colors.white,
+                title: const Text('Aperçu')),
+            body: InteractiveViewer(
+              minScale: 0.5,
+              maxScale: 5.0,
+              child: Center(child: Image.file(file, fit: BoxFit.contain)),
+            ),
+          ),
+        ));
   }
 
   Widget _thumb(String label, File? file) {
@@ -602,8 +620,13 @@ class _KycStatusScreenState extends State<KycStatusScreen> {
                   )
                 : Stack(children: [
                     Positioned.fill(child: Image.file(file, fit: BoxFit.cover)),
-                    const Positioned(right: 6, bottom: 6,
-                      child: Icon(Icons.zoom_in_rounded, color: Colors.white, size: 18, shadows: [Shadow(blurRadius: 4)])),
+                    const Positioned(
+                        right: 6,
+                        bottom: 6,
+                        child: Icon(Icons.zoom_in_rounded,
+                            color: Colors.white,
+                            size: 18,
+                            shadows: [Shadow(blurRadius: 4)])),
                   ]),
           ),
         ),

@@ -34,7 +34,7 @@ class _AgentShellState extends ConsumerState<AgentShell> {
     TransactionsScreen(),
   ];
 
-  static const _labels = ['Dashboard', 'Cash-In', 'Cash-Out', 'Transactions'];
+  static const _labels = ['Accueil', 'Dépôt', 'Retrait', 'Historique'];
   static const _icons = [
     Icons.support_agent_rounded,
     Icons.arrow_downward_rounded,
@@ -84,29 +84,38 @@ class _AgentShellState extends ConsumerState<AgentShell> {
                       GestureDetector(
                         onTap: () => _scaffoldKey.currentState?.openDrawer(),
                         child: Container(
-                          width: 38, height: 38,
+                          width: 38,
+                          height: 38,
                           decoration: BoxDecoration(
                             color: AppColors.orange.withValues(alpha: 0.15),
                             borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: AppColors.orange.withValues(alpha: 0.3)),
+                            border: Border.all(
+                                color: AppColors.orange.withValues(alpha: 0.3)),
                           ),
-                          child: const Icon(Icons.menu_rounded, color: AppColors.orange, size: 20),
+                          child: const Icon(Icons.menu_rounded,
+                              color: AppColors.orange, size: 20),
                         ),
                       ),
                       const SizedBox(width: 10),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
                         decoration: BoxDecoration(
                           color: AppColors.orange.withValues(alpha: 0.12),
                           borderRadius: BorderRadius.circular(999),
-                          border: Border.all(color: AppColors.orange.withValues(alpha: 0.3)),
+                          border: Border.all(
+                              color: AppColors.orange.withValues(alpha: 0.3)),
                         ),
                         child: const Row(
                           children: [
-                            Icon(Icons.support_agent_rounded, color: AppColors.orange, size: 13),
+                            Icon(Icons.support_agent_rounded,
+                                color: AppColors.orange, size: 13),
                             SizedBox(width: 5),
                             Text('Mode Agent',
-                                style: TextStyle(color: AppColors.orange, fontSize: 11.5, fontWeight: FontWeight.w800)),
+                                style: TextStyle(
+                                    color: AppColors.orange,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800)),
                           ],
                         ),
                       ),
@@ -143,25 +152,33 @@ class _AgentShellState extends ConsumerState<AgentShell> {
               final selected = _index == i;
               return Expanded(
                 child: Padding(
-                  padding: EdgeInsets.only(right: i == _labels.length - 1 ? 0 : 6),
+                  padding:
+                      EdgeInsets.only(right: i == _labels.length - 1 ? 0 : 6),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
                     onTap: () => setState(() => _index = i),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 10),
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 10),
                       decoration: BoxDecoration(
-                        color: selected ? Colors.white.withValues(alpha: 0.08) : Colors.transparent,
+                        color: selected
+                            ? Colors.white.withValues(alpha: 0.08)
+                            : Colors.transparent,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
-                          color: selected ? AppColors.orange.withValues(alpha: 0.28) : Colors.transparent,
+                          color: selected
+                              ? AppColors.orange.withValues(alpha: 0.28)
+                              : Colors.transparent,
                         ),
                       ),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          Icon(_icons[i], size: 22,
-                              color: selected ? AppColors.orange : inactiveText),
+                          Icon(_icons[i],
+                              size: 22,
+                              color:
+                                  selected ? AppColors.orange : inactiveText),
                           const SizedBox(height: 5),
                           Text(_labels[i],
                               maxLines: 1,
@@ -169,7 +186,9 @@ class _AgentShellState extends ConsumerState<AgentShell> {
                               style: TextStyle(
                                 color: selected ? activeText : inactiveText,
                                 fontSize: 10.5,
-                                fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                                fontWeight: selected
+                                    ? FontWeight.w800
+                                    : FontWeight.w600,
                               )),
                         ],
                       ),
@@ -213,23 +232,33 @@ class _AgentDrawer extends ConsumerWidget {
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                 ),
-                border: Border(bottom: BorderSide(color: AppColors.border.withValues(alpha: 0.3))),
+                border: Border(
+                    bottom: BorderSide(
+                        color: AppColors.border.withValues(alpha: 0.3))),
               ),
               child: Row(
                 children: [
-                  Image.asset('assets/images/mbongo_logo.png', width: 44, height: 44),
+                  Image.asset('assets/images/mbongo_logo.png',
+                      width: 44, height: 44),
                   const SizedBox(width: 12),
                   const Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('Mbongo Agent',
-                          style: TextStyle(color: AppColors.text, fontSize: 15, fontWeight: FontWeight.w900)),
+                          style: TextStyle(
+                              color: AppColors.text,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w900)),
                       Text('Interface agent',
-                          style: TextStyle(color: AppColors.textSoft, fontSize: 12)),
+                          style: TextStyle(
+                              color: AppColors.textSoft, fontSize: 12)),
                     ],
                   ),
                   const Spacer(),
-                  GestureDetector(onTap: onClose, child: const Icon(Icons.close_rounded, color: AppColors.textSoft, size: 20)),
+                  GestureDetector(
+                      onTap: onClose,
+                      child: const Icon(Icons.close_rounded,
+                          color: AppColors.textSoft, size: 20)),
                 ],
               ),
             ),
@@ -237,31 +266,67 @@ class _AgentDrawer extends ConsumerWidget {
               child: ListView(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 children: [
-                  _item(context, Icons.dashboard_rounded, 'Tableau de bord', AppColors.cyan,
-                      () => onTab(0)),
-                  _item(context, Icons.arrow_downward_rounded, 'Cash-In (recevoir)', AppColors.green,
-                      () => onTab(1)),
-                  _item(context, Icons.arrow_upward_rounded, 'Cash-Out (retirer)', AppColors.orange,
-                      () => onTab(2)),
-                  _item(context, Icons.receipt_long_rounded, 'Transactions', AppColors.text,
-                      () => onTab(3)),
-                  _item(context, Icons.payments_rounded, 'Commissions & Versements', AppColors.green,
+                  _item(context, Icons.dashboard_rounded, 'Tableau de bord',
+                      AppColors.cyan, () => onTab(0)),
+                  _item(context, Icons.arrow_downward_rounded,
+                      'Cash-In (recevoir)', AppColors.green, () => onTab(1)),
+                  _item(context, Icons.arrow_upward_rounded,
+                      'Cash-Out (retirer)', AppColors.orange, () => onTab(2)),
+                  _item(context, Icons.receipt_long_rounded, 'Transactions',
+                      AppColors.text, () => onTab(3)),
+                  _item(
+                      context,
+                      Icons.payments_rounded,
+                      'Commissions & Versements',
+                      AppColors.green,
                       () => onNavigate(const AgentPayoutsScreen())),
-                  const Divider(height: 24, indent: 16, endIndent: 16, color: AppColors.border),
-                  _item(context, Icons.send_rounded, 'Envoyer de l\'argent', AppColors.green,
+                  const Divider(
+                      height: 24,
+                      indent: 16,
+                      endIndent: 16,
+                      color: AppColors.border),
+                  _item(
+                      context,
+                      Icons.send_rounded,
+                      'Envoyer de l\'argent',
+                      AppColors.green,
                       () => onNavigate(const SendMoneyScreen())),
-                  _item(context, Icons.add_card_rounded, 'Ajouter de l\'argent', AppColors.cyan,
+                  _item(
+                      context,
+                      Icons.add_card_rounded,
+                      'Ajouter de l\'argent',
+                      AppColors.cyan,
                       () => onNavigate(const ApproMbongoScreen())),
-                  _item(context, Icons.currency_exchange_rounded, 'Change de devises', AppColors.gold,
+                  _item(
+                      context,
+                      Icons.currency_exchange_rounded,
+                      'Change de devises',
+                      AppColors.gold,
                       () => onNavigate(const ExchangeMoneyScreen())),
-                  _item(context, Icons.receipt_rounded, 'Paiement de factures', AppColors.gold,
+                  _item(
+                      context,
+                      Icons.receipt_rounded,
+                      'Paiement de factures',
+                      AppColors.gold,
                       () => onNavigate(const TvSubscriptionScreen())),
-                  _item(context, Icons.phone_android_rounded, 'Recharge mobile', AppColors.green,
+                  _item(
+                      context,
+                      Icons.phone_android_rounded,
+                      'Recharge mobile',
+                      AppColors.green,
                       () => onNavigate(const BuyAirtimeScreen())),
-                  const Divider(height: 24, indent: 16, endIndent: 16, color: AppColors.border),
-                  _item(context, Icons.security_rounded, 'Sécurité 2FA', AppColors.gold,
-                      () => onNavigate(const SecurityScreen())),
-                  _item(context, Icons.help_outline_rounded, 'Centre d\'aide', AppColors.textSoft,
+                  const Divider(
+                      height: 24,
+                      indent: 16,
+                      endIndent: 16,
+                      color: AppColors.border),
+                  _item(context, Icons.security_rounded, 'Sécurité 2FA',
+                      AppColors.gold, () => onNavigate(const SecurityScreen())),
+                  _item(
+                      context,
+                      Icons.help_outline_rounded,
+                      'Centre d\'aide',
+                      AppColors.textSoft,
                       () => onNavigate(const _HelpScreen())),
                 ],
               ),
@@ -294,10 +359,12 @@ class _AgentDrawer extends ConsumerWidget {
     );
   }
 
-  Widget _item(BuildContext context, IconData icon, String label, Color color, VoidCallback onTap) {
+  Widget _item(BuildContext context, IconData icon, String label, Color color,
+      VoidCallback onTap) {
     return ListTile(
       leading: Container(
-        width: 36, height: 36,
+        width: 36,
+        height: 36,
         decoration: BoxDecoration(
           color: color.withValues(alpha: 0.12),
           borderRadius: BorderRadius.circular(10),
@@ -305,7 +372,10 @@ class _AgentDrawer extends ConsumerWidget {
         child: Icon(icon, color: color, size: 18),
       ),
       title: Text(label,
-          style: const TextStyle(color: AppColors.text, fontSize: 13.5, fontWeight: FontWeight.w700)),
+          style: const TextStyle(
+              color: AppColors.text,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700)),
       onTap: onTap,
       dense: true,
       horizontalTitleGap: 10,
@@ -324,7 +394,9 @@ class _HelpScreen extends StatelessWidget {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         elevation: 0,
-        title: const Text('Centre d\'aide', style: TextStyle(color: AppColors.text, fontWeight: FontWeight.w800)),
+        title: const Text('Centre d\'aide',
+            style:
+                TextStyle(color: AppColors.text, fontWeight: FontWeight.w800)),
         iconTheme: const IconThemeData(color: AppColors.text),
       ),
       body: ListView(
@@ -345,25 +417,46 @@ class _HelpScreen extends StatelessWidget {
               children: [
                 Row(
                   children: [
-                    Icon(Icons.help_outline_rounded, color: AppColors.orange, size: 28),
+                    Icon(Icons.help_outline_rounded,
+                        color: AppColors.orange, size: 28),
                     SizedBox(width: 10),
                     Text('Comment pouvons-nous vous aider ?',
-                        style: TextStyle(color: AppColors.text, fontSize: 16, fontWeight: FontWeight.w900)),
+                        style: TextStyle(
+                            color: AppColors.text,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w900)),
                   ],
                 ),
                 SizedBox(height: 10),
-                Text('Trouvez des réponses à vos questions sur l\'application agent Mbongo.',
-                    style: TextStyle(color: AppColors.textSoft, fontSize: 13, height: 1.5)),
+                Text(
+                    'Trouvez des réponses à vos questions sur l\'application agent Mbongo.',
+                    style: TextStyle(
+                        color: AppColors.textSoft, fontSize: 13, height: 1.5)),
               ],
             ),
           ),
           const SizedBox(height: 20),
           ...[
-            ('Comment effectuer un Cash-In ?', 'Entrez le numéro de téléphone du client, saisissez le montant et confirmez la transaction.'),
-            ('Comment effectuer un Cash-Out ?', 'Entrez le numéro de téléphone du client, saisissez le montant à retirer et confirmez.'),
-            ('Quels sont mes frais de commission ?', 'Vos commissions sont visibles dans le Journal des profits. Elles sont calculées automatiquement.'),
-            ('Comment voir mes transactions ?', 'Allez dans l\'onglet Transactions du menu principal.'),
-            ('Comment activer la 2FA ?', 'Allez dans Sécurité 2FA depuis le menu latéral.'),
+            (
+              'Comment effectuer un Cash-In ?',
+              'Entrez le numéro de téléphone du client, saisissez le montant et confirmez la transaction.'
+            ),
+            (
+              'Comment effectuer un Cash-Out ?',
+              'Entrez le numéro de téléphone du client, saisissez le montant à retirer et confirmez.'
+            ),
+            (
+              'Quels sont mes frais de commission ?',
+              'Vos commissions sont visibles dans le Journal des profits. Elles sont calculées automatiquement.'
+            ),
+            (
+              'Comment voir mes transactions ?',
+              'Allez dans l\'onglet Transactions du menu principal.'
+            ),
+            (
+              'Comment activer la 2FA ?',
+              'Allez dans Sécurité 2FA depuis le menu latéral.'
+            ),
           ].map((faq) => _FaqCard(question: faq.$1, answer: faq.$2)),
           const SizedBox(height: 20),
           Container(
@@ -371,14 +464,19 @@ class _HelpScreen extends StatelessWidget {
             decoration: BoxDecoration(
               color: palette.panelAlt,
               borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: AppColors.border.withValues(alpha: 0.3)),
+              border:
+                  Border.all(color: AppColors.border.withValues(alpha: 0.3)),
             ),
             child: const Column(
               children: [
-                Icon(Icons.support_agent_rounded, color: AppColors.orange, size: 36),
+                Icon(Icons.support_agent_rounded,
+                    color: AppColors.orange, size: 36),
                 SizedBox(height: 10),
                 Text('Obtenez de l\'aide',
-                    style: TextStyle(color: AppColors.text, fontSize: 16, fontWeight: FontWeight.w900)),
+                    style: TextStyle(
+                        color: AppColors.text,
+                        fontSize: 16,
+                        fontWeight: FontWeight.w900)),
                 SizedBox(height: 6),
                 Text('Contactez notre équipe de support disponible 24h/24.',
                     style: TextStyle(color: AppColors.textSoft, fontSize: 13),
@@ -425,10 +523,17 @@ class _FaqCardState extends State<_FaqCard> {
                 children: [
                   Expanded(
                     child: Text(widget.question,
-                        style: const TextStyle(color: AppColors.text, fontSize: 13, fontWeight: FontWeight.w700)),
+                        style: const TextStyle(
+                            color: AppColors.text,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700)),
                   ),
-                  Icon(_open ? Icons.expand_less_rounded : Icons.expand_more_rounded,
-                      color: AppColors.orange, size: 20),
+                  Icon(
+                      _open
+                          ? Icons.expand_less_rounded
+                          : Icons.expand_more_rounded,
+                      color: AppColors.orange,
+                      size: 20),
                 ],
               ),
             ),
@@ -437,7 +542,8 @@ class _FaqCardState extends State<_FaqCard> {
             Padding(
               padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
               child: Text(widget.answer,
-                  style: const TextStyle(color: AppColors.textSoft, fontSize: 12, height: 1.5)),
+                  style: const TextStyle(
+                      color: AppColors.textSoft, fontSize: 12, height: 1.5)),
             ),
         ],
       ),

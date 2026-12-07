@@ -1,5 +1,4 @@
-import '../core/api/dio_client.dart';
-import '../core/storage/app_storage.dart';
+import 'api_service.dart';
 import 'auth_service.dart';
 
 class KycAccess {
@@ -17,8 +16,7 @@ class KycAccess {
 class KycGuardService {
   static Future<String> syncRemoteStatus() async {
     try {
-      final client = DioClient(AppStorage());
-      final remote = await client.get('/kyc/me');
+      final remote = await ApiService.getKycStatus();
       if (remote.isEmpty) return AuthService.getKycStatus();
 
       final remoteStatus = remote['status']?.toString().toUpperCase();
@@ -37,6 +35,9 @@ class KycGuardService {
       await AuthService.setKycSubmittedAt(
           remote['submittedAt']?.toString() ?? '');
       await AuthService.setKycSubmitted(localStatus != 'non_commence');
+      if (localStatus == 'valide' || localStatus == 'refuse') {
+        await AuthService.clearReviewedKycCapture();
+      }
 
       return localStatus;
     } on ApiException {

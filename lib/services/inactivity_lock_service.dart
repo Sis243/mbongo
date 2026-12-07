@@ -14,6 +14,12 @@ class InactivityLockService extends ChangeNotifier with WidgetsBindingObserver {
     _resetTimer();
   }
 
+  void stop() {
+    WidgetsBinding.instance.removeObserver(this);
+    _timer?.cancel();
+    _timer = null;
+  }
+
   void recordActivity() {
     if (_locked) return;
     _resetTimer();
@@ -46,8 +52,7 @@ class InactivityLockService extends ChangeNotifier with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _timer?.cancel();
+    stop();
     super.dispose();
   }
 }

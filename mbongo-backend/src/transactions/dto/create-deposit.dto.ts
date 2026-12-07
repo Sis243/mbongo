@@ -1,6 +1,7 @@
 import { IsIn, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
 
 export class CreateDepositDto {
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2 }) @Min(0) expectedFee?: number;
   @IsOptional()
   @IsString()
   userId?: string;
@@ -10,7 +11,7 @@ export class CreateDepositDto {
   @MaxLength(20)
   mobileMoneyPhone?: string;
 
-  @IsNumber()
+  @IsNumber({ maxDecimalPlaces: 2 })
   @Min(0.01)
   amount: number;
 

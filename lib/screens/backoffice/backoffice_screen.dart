@@ -1725,7 +1725,7 @@ class _MerchantTile extends StatelessWidget {
             children: [
               _MiniPill(label: 'Statut', value: merchant['status'].toString()),
               _MiniPill(label: 'Terminaux', value: '$terminals'),
-              _MiniPill(label: 'Volume', value: 'CDF ${volume.toStringAsFixed(0)}'),
+              _MiniPill(label: 'Volume', value: 'CDF ${volume.toStringAsFixed(2)}'),
               _MiniPill(label: 'Roles', value: '${roles.length}'),
             ],
           ),
@@ -1873,7 +1873,7 @@ class _ReceiptTile extends StatelessWidget {
               ),
               const SizedBox(height: 8),
               Text(
-                '${receipt['currency']} ${((receipt['amount'] ?? 0) as num).toStringAsFixed(0)} - ${receipt['terminalId']}',
+                '${receipt['currency']} ${((receipt['amount'] ?? 0) as num).toStringAsFixed(2)} - ${receipt['terminalId']}',
                 style: const TextStyle(
                   color: AppColors.darkMuted,
                   fontWeight: FontWeight.w700,
@@ -1945,7 +1945,7 @@ class _LedgerTile extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            '${transaction['currency'] ?? 'CDF'} ${amount.toStringAsFixed(0)}',
+            '${transaction['currency'] ?? 'CDF'} ${amount.toStringAsFixed(2)}',
             style: TextStyle(
               color: isCredit ? AppColors.green : AppColors.gold,
               fontSize: 18,
@@ -1954,7 +1954,7 @@ class _LedgerTile extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Solde ${before.toStringAsFixed(0)} -> ${after.toStringAsFixed(0)}',
+            'Solde ${before.toStringAsFixed(2)} -> ${after.toStringAsFixed(2)}',
             style: const TextStyle(
               color: AppColors.darkMuted,
               fontWeight: FontWeight.w700,

@@ -12,13 +12,12 @@ import '../features/notifications/presentation/notifications_provider.dart';
 import '../services/api_service.dart';
 import '../core/theme/mbongo_theme.dart';
 import '../widgets/common/inactivity_lock_wrapper.dart';
-import '../widgets/common/mbongo_money_particles.dart';
 import 'accounts/accounts_screen.dart';
-import 'agent/agent_shell.dart';
 import 'home_screen.dart';
-import 'merchant/merchant_shell.dart';
 import 'profile_screen.dart';
 import 'wallet/wallet_screen.dart';
+import 'business/business_space_gate.dart';
+import '../features/business/business_access_provider.dart';
 
 class MainShell extends ConsumerStatefulWidget {
   const MainShell({super.key});
@@ -29,11 +28,10 @@ class MainShell extends ConsumerStatefulWidget {
 
 class _MainShellState extends ConsumerState<MainShell> {
   int currentIndex = 0;
+  final Set<int> _visitedTabs = {0};
   bool _isOffline = false;
   bool _showReconnected = false;
   Timer? _reconnectedTimer;
-  // 0 = user, 1 = merchant, 2 = agent
-  int _roleMode = 0;
   StreamSubscription<List<ConnectivityResult>>? _connectivitySub;
   StreamSubscription<int>? _notificationNavSub;
   StreamSubscription<void>? _sessionExpiredSub;
@@ -61,9 +59,16 @@ class _MainShellState extends ConsumerState<MainShell> {
   void initState() {
     super.initState();
     _notificationNavSub = NotificationNavigation.stream.listen((tab) {
-      if (mounted) setState(() => currentIndex = tab);
+      if (mounted && tab >= 0 && tab < _userPages.length) {
+        ref.read(selectedBusinessSpaceProvider.notifier).state = 'CLIENT';
+        setState(() {
+          currentIndex = tab;
+          _visitedTabs.add(tab);
+        });
+      }
     });
-    _sessionExpiredSub = ApiService.sessionExpiredStream.listen((_) => _onSessionExpired());
+    _sessionExpiredSub =
+        ApiService.sessionExpiredStream.listen((_) => _onSessionExpired());
     _checkDeviceSecurity();
     // Delay initial check: some devices briefly report ConnectivityResult.none
     // at startup before the network stack is fully initialized.
@@ -94,7 +99,10 @@ class _MainShellState extends ConsumerState<MainShell> {
           results.every((r) => r == ConnectivityResult.none);
       if (!mounted || offline == _isOffline) return;
       if (!offline && _isOffline) {
-        setState(() { _isOffline = false; _showReconnected = true; });
+        setState(() {
+          _isOffline = false;
+          _showReconnected = true;
+        });
         _reconnectedTimer?.cancel();
         _reconnectedTimer = Timer(const Duration(seconds: 2), () {
           if (mounted) setState(() => _showReconnected = false);
@@ -103,35 +111,14 @@ class _MainShellState extends ConsumerState<MainShell> {
         setState(() => _isOffline = offline);
       }
     });
-    _checkRoles();
-  }
-
-  Future<void> _checkRoles() async {
-    try {
-      final log = await ApiService.getAgentProfitLog()
-          .timeout(const Duration(seconds: 3));
-      final agentCode = log['agentCode']?.toString() ?? log['data']?['agentCode']?.toString();
-      if (agentCode != null && agentCode.isNotEmpty && mounted) {
-        setState(() => _roleMode = 2);
-        return;
-      }
-    } catch (_) {}
-    try {
-      final me = await ApiService.getMyMerchantProfile()
-          .timeout(const Duration(seconds: 3));
-      final isMerchant = me['isMerchant'] == true || me['data']?['isMerchant'] == true;
-      if (isMerchant && mounted) {
-        setState(() => _roleMode = 1);
-        return;
-      }
-    } catch (_) {}
   }
 
   static const _securityChannel = MethodChannel('com.mbongo.app/security');
 
   Future<void> _checkDeviceSecurity() async {
     try {
-      final isRooted = await _securityChannel.invokeMethod<bool>('isRooted') ?? false;
+      final isRooted =
+          await _securityChannel.invokeMethod<bool>('isRooted') ?? false;
       if (!isRooted || !mounted) return;
       await showDialog<void>(
         context: context,
@@ -183,22 +170,14 @@ class _MainShellState extends ConsumerState<MainShell> {
 
   @override
   Widget build(BuildContext context) {
-    final Widget shell;
-    if (_roleMode == 1) {
-      shell = const MerchantShell();
-    } else if (_roleMode == 2) {
-      shell = const AgentShell();
-    } else {
-      shell = _buildClientShell(context);
-    }
-    return InactivityLockWrapper(child: shell);
+    return InactivityLockWrapper(
+        child: BusinessSpaceGate(client: _buildClientShell(context)));
   }
 
   Widget _buildClientShell(BuildContext context) {
     final palette = MbongoThemeController.current;
-    final darkMode = MbongoThemeController.darkModeEnabled.value;
-    final activeText = darkMode ? AppColors.text : AppColors.darkText;
-    final inactiveText = darkMode ? AppColors.muted : AppColors.darkMuted;
+    final activeText = Theme.of(context).colorScheme.primary;
+    final inactiveText = Theme.of(context).colorScheme.onSurfaceVariant;
     final unreadCount = ref.watch(unreadCountProvider);
     return Scaffold(
       backgroundColor: palette.shellBottom,
@@ -212,7 +191,11 @@ class _MainShellState extends ConsumerState<MainShell> {
                 Expanded(
                   child: IndexedStack(
                     index: currentIndex,
-                    children: pages,
+                    children: List.generate(
+                        pages.length,
+                        (i) => _visitedTabs.contains(i)
+                            ? pages[i]
+                            : const SizedBox.shrink()),
                   ),
                 ),
               ],
@@ -230,11 +213,14 @@ class _MainShellState extends ConsumerState<MainShell> {
                   color: _isOffline
                       ? AppColors.red.withValues(alpha: 0.92)
                       : const Color(0xFF1B8C4E).withValues(alpha: 0.93),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                   child: Row(
                     children: [
                       Icon(
-                        _isOffline ? Icons.wifi_off_rounded : Icons.wifi_rounded,
+                        _isOffline
+                            ? Icons.wifi_off_rounded
+                            : Icons.wifi_rounded,
                         color: Colors.white,
                         size: 18,
                       ),
@@ -259,33 +245,37 @@ class _MainShellState extends ConsumerState<MainShell> {
       bottomNavigationBar: SafeArea(
         top: false,
         child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          padding: const EdgeInsets.all(8),
+          margin: EdgeInsets.zero,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
           decoration: BoxDecoration(
             color: MbongoThemeController.current.panel,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: AppColors.border.withValues(alpha: 0.7)),
+            border: Border(
+                top: BorderSide(
+                    color: Theme.of(context).colorScheme.outlineVariant)),
           ),
           child: Row(
             children: List.generate(labels.length, (index) {
               final selected = currentIndex == index;
               return Expanded(
-                  child: Padding(
+                child: Padding(
                   padding: EdgeInsets.only(
                     right: index == labels.length - 1 ? 0 : 6,
                   ),
                   child: InkWell(
                     borderRadius: BorderRadius.circular(14),
-                    onTap: () => setState(() => currentIndex = index),
+                    onTap: () => setState(() {
+                      currentIndex = index;
+                      _visitedTabs.add(index);
+                    }),
                     child: AnimatedContainer(
                       duration: const Duration(milliseconds: 180),
                       padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 10,
+                        horizontal: 6,
+                        vertical: 8,
                       ),
                       decoration: BoxDecoration(
                         color: selected
-                            ? Colors.white.withValues(alpha: 0.08)
+                            ? palette.accent.withValues(alpha: 0.08)
                             : Colors.transparent,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
@@ -314,12 +304,17 @@ class _MainShellState extends ConsumerState<MainShell> {
                                     decoration: BoxDecoration(
                                       color: AppColors.red,
                                       shape: BoxShape.circle,
-                                      border: Border.all(color: palette.panel, width: 1.5),
+                                      border: Border.all(
+                                          color: palette.panel, width: 1.5),
                                     ),
-                                    constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                                    constraints: const BoxConstraints(
+                                        minWidth: 16, minHeight: 16),
                                     child: Text(
                                       unreadCount > 9 ? '9+' : '$unreadCount',
-                                      style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.w900),
+                                      style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 9,
+                                          fontWeight: FontWeight.w900),
                                       textAlign: TextAlign.center,
                                     ),
                                   ),
@@ -335,7 +330,7 @@ class _MainShellState extends ConsumerState<MainShell> {
                               color: selected ? activeText : inactiveText,
                               fontSize: 11.5,
                               fontWeight:
-                                  selected ? FontWeight.w800 : FontWeight.w600,
+                                  selected ? FontWeight.w600 : FontWeight.w400,
                             ),
                           ),
                         ],
@@ -352,69 +347,10 @@ class _MainShellState extends ConsumerState<MainShell> {
   }
 }
 
-
 class _ShellBackdrop extends StatelessWidget {
   const _ShellBackdrop();
-
   @override
-  Widget build(BuildContext context) {
-    return Stack(
-      children: [
-        Container(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                MbongoThemeController.current.shellTop,
-                MbongoThemeController.current.shellBottom,
-              ],
-            ),
-          ),
-        ),
-        Align(
-          alignment: Alignment.topLeft,
-          child: Container(
-            height: 220,
-            width: 220,
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                colors: [
-                  MbongoThemeController.current.glow.withValues(alpha: 0.38),
-                  Colors.transparent,
-                ],
-              ),
-            ),
-          ),
-        ),
-        Align(
-          alignment: Alignment.bottomRight,
-          child: Container(
-            height: 240,
-            width: 240,
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                colors: [
-                  AppColors.gold.withValues(alpha: 0.12),
-                  Colors.transparent,
-                ],
-              ),
-            ),
-          ),
-        ),
-        IgnorePointer(
-          child: Opacity(
-            opacity: 0.85,
-            child: MbongoMoneyParticles(
-              color: MbongoThemeController.current.accent,
-              count: 22,
-              opacity: 0.12,
-              height: 0,
-            ),
-          ),
-        ),
-      ],
-    );
-  }
+  Widget build(BuildContext context) => ColoredBox(
+      color: MbongoThemeController.current.shellBottom,
+      child: const SizedBox.expand());
 }
-

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'dart:math';
+import 'money_request_history_screen.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_colors.dart';
@@ -20,12 +22,15 @@ class RequestMoneyScreen extends ConsumerStatefulWidget {
 class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
   int channelIndex = 0;
   bool _submitting = false;
+  String _currency = 'CDF';
+  String? _operationKey;
+  String? _operationPayload;
 
   final amountController = TextEditingController();
   final phoneController = TextEditingController();
   final reasonController = TextEditingController();
 
-  final List<String> channels = ['Mbongo', 'Alias', 'Compte'];
+  final List<String> channels = ['Mbongo'];
 
   @override
   void dispose() {
@@ -36,10 +41,9 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
   }
 
   Future<void> _submit() async {
-    final walletData = ref.read(walletProvider).valueOrNull;
-    final currency = walletData?.currency ?? 'CDF';
-    final amount =
-        double.tryParse(amountController.text.trim().replaceAll(',', '.'));
+    if (_submitting) return;
+    final currency = _currency;
+    final amount = Money.parse(amountController.text);
 
     if (amount == null || amount <= 0) {
       _toast("Veuillez saisir un montant valide.");
@@ -56,16 +60,25 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
       return;
     }
 
+    final payload =
+        '$amount|$currency|${phoneController.text.trim()}|${reasonController.text.trim()}';
+    if (_operationPayload != payload) {
+      _operationPayload = payload;
+      _operationKey =
+          'request-${DateTime.now().microsecondsSinceEpoch}-${Random.secure().nextInt(1 << 32)}';
+    }
     setState(() => _submitting = true);
     try {
-      await ref.read(walletRepositoryProvider).requestMoney(
+      final request = await ref.read(walletRepositoryProvider).requestMoney(
             amount: amount,
+            currency: currency,
+            idempotencyKey: _operationKey,
             targetPhone: phoneController.text.trim(),
             reason: reasonController.text.trim(),
             channel: channels[channelIndex],
           );
       if (!mounted) return;
-      Navigator.push(
+      Navigator.pushReplacement(
         context,
         MaterialPageRoute(
           builder: (_) => RequestMoneySuccessScreen(
@@ -74,6 +87,7 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
             channel: channels[channelIndex],
             phone: phoneController.text.trim(),
             reason: reasonController.text.trim(),
+            fee: ((request['fee'] as num?) ?? 0).toDouble(),
           ),
         ),
       );
@@ -95,7 +109,7 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
   Widget build(BuildContext context) {
     final palette = MbongoThemeController.current;
     final walletData = ref.watch(walletProvider).valueOrNull;
-    final currency = walletData?.currency ?? 'CDF';
+    final currency = _currency;
 
     return Scaffold(
       backgroundColor: palette.shellBottom,
@@ -125,8 +139,28 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
                 padding: const EdgeInsets.all(16),
                 children: [
                   _buildHeaderCard(),
+                  TextButton.icon(
+                    onPressed: () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                            builder: (_) => const MoneyRequestHistoryScreen())),
+                    icon: const Icon(Icons.history),
+                    label: const Text('Mes demandes envoyées et reçues'),
+                  ),
+                  DropdownButtonFormField<String>(
+                    initialValue: _currency,
+                    decoration: const InputDecoration(
+                        labelText: 'Devise de la demande'),
+                    items: const [
+                      DropdownMenuItem(value: 'CDF', child: Text('CDF')),
+                      DropdownMenuItem(value: 'USD', child: Text('USD'))
+                    ],
+                    onChanged: _submitting
+                        ? null
+                        : (v) => setState(() => _currency = v!),
+                  ),
                   const SizedBox(height: 18),
-                  if (walletData != null)
+                  if (walletData != null && currency == 'CDF')
                     _buildBalanceCard(walletData.balance, currency, palette),
                   const SizedBox(height: 18),
                   _buildLightCard(
@@ -147,7 +181,8 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
                                 borderRadius: BorderRadius.circular(18),
                                 onTap: () => setState(() => channelIndex = i),
                                 child: Container(
-                                  padding: const EdgeInsets.symmetric(vertical: 16),
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 16),
                                   decoration: BoxDecoration(
                                     color: selected
                                         ? palette.accent
@@ -156,7 +191,8 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
                                     border: Border.all(
                                       color: selected
                                           ? palette.accent
-                                          : AppColors.border.withValues(alpha: 0.65),
+                                          : AppColors.border
+                                              .withValues(alpha: 0.65),
                                     ),
                                   ),
                                   child: Text(
@@ -198,8 +234,8 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
                               fontSize: 16,
                             ),
                           ),
-                          keyboard:
-                              const TextInputType.numberWithOptions(decimal: true),
+                          keyboard: const TextInputType.numberWithOptions(
+                              decimal: true),
                         ),
                         const SizedBox(height: 14),
                         _textField(
@@ -250,7 +286,8 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
     );
   }
 
-  Widget _buildBalanceCard(double balance, String currency, MbongoThemePalette palette) {
+  Widget _buildBalanceCard(
+      double balance, String currency, MbongoThemePalette palette) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
       decoration: BoxDecoration(
@@ -270,19 +307,26 @@ class _RequestMoneyScreenState extends ConsumerState<RequestMoneyScreen> {
       ),
       child: Row(
         children: [
-          Icon(Icons.account_balance_wallet_outlined, color: Colors.white, size: 28),
+          Icon(Icons.account_balance_wallet_outlined,
+              color: Colors.white, size: 28),
           const SizedBox(width: 14),
           Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
                 "Solde disponible",
-                style: TextStyle(color: Color(0xFFE8EEF8), fontSize: 12, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                    color: Color(0xFFE8EEF8),
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),
               Text(
                 "$currency ${balance.toStringAsFixed(2)}",
-                style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900),
+                style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900),
               ),
             ],
           ),

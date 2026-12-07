@@ -1,0 +1,55 @@
+MBONGO — FICHE POUR LE TECHNICIEN RÉSEAU / SERVEUR
+Préparée le 5 décembre 2026
+
+Objet : définir les adresses applicatives HTTPS de Mbongo sur le serveur local.
+
+Serveur communiqué : cadeco-zabbix — 154.72.54.69
+Accès technique communiqué : SSH, utilisateur flory, port TCP 3333, via le réseau autorisé / VPN.
+La disponibilité de ce serveur n’a pas pu être confirmée depuis cette session.
+
+SERVICES À PUBLIER
+
+1. API mobile et back-end
+   Adresse applicative à attribuer : https://api.<domaine-de-votre-organisation>
+   Nginx reçoit les connexions HTTPS sur 443/TCP.
+   Destination interne : http://127.0.0.1:3100
+   Contrôle de disponibilité : GET /health
+
+2. Administration web
+   Adresse applicative à attribuer : https://admin.<domaine-de-votre-organisation>
+   Nginx reçoit les connexions HTTPS sur 443/TCP.
+   Destination interne : http://127.0.0.1:3101
+   L’administration communique avec l’API par son proxy serveur /api/proxy.
+
+Les deux noms ci-dessus sont des modèles à remplacer, pas des adresses déjà actives.
+Deux noms DNS peuvent utiliser la même adresse IP et le même port public 443.
+Les ports 3100, 3101 et PostgreSQL 5432 restent internes.
+Le port SSH 3333 sert à l’administration technique, pas à l’application.
+
+INFORMATIONS À RETOURNER À L’ÉQUIPE MBONGO
+
+- Nom DNS HTTPS final de l’API.
+- Nom DNS HTTPS final de l’administration.
+- Accès prévu : Internet, réseau interne, ou VPN obligatoire pour les mobiles.
+- Certificats TLS reconnus par les téléphones, et terminaison TLS prévue.
+- Règles de redirection / filtrage vers le serveur ; maintien des accès SSH existants.
+- Possibilité de recevoir les notifications HTTPS des fournisseurs de paiement.
+
+CONFIGURATION APPLICATIVE APRÈS ATTRIBUTION DES ADRESSES
+
+Back-end : PUBLIC_API_URL, API_URL, ADMIN_PANEL_URL, CORS_ALLOWED_ORIGINS.
+Administration : adresse interne de l’API dans sa configuration serveur.
+Mobile : MBONGO_ENVIRONMENT=production et MBONGO_API_BASE_URL=https://<nom-api-final>.
+Exemples et services système : deploy/ubuntu/.
+
+ADRESSES EN LIGNE ACTUELLES À CONSERVER JUSQU’À LA BASCULE VALIDÉE
+
+API : https://mbongo-backend.vercel.app
+Administration : https://mbongo-admin.vercel.app
+Téléchargement Android : https://mbongo-landing.vercel.app
+
+L’adresse du serveur seule ne constitue pas une URL HTTPS prête à l’emploi.
+La base locale mbongo_recette reste une base de recette jusqu’à restauration et vérification.
+La bascule vers le serveur local exige une sauvegarde, une restauration vérifiée,
+un contrôle des fichiers KYC et des fournisseurs, puis une fermeture des écritures
+sur l’ancienne base avant activation de la nouvelle production.

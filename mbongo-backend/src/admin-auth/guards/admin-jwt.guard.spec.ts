@@ -1,3 +1,5 @@
+/// <reference types="jest" />
+
 jest.mock('../../config/runtime-config', () => ({ jwtAccessSecret: () => 'isolated-test-secret' }));
 import { AdminJwtGuard } from './admin-jwt.guard';
 import { AdminPermissionGuard } from './admin-permission.guard';

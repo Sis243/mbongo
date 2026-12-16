@@ -5,6 +5,8 @@ Application Flutter, API NestJS/Prisma (`mbongo-backend/`) et administration Nex
 - [Serveur et base de données](mbongo-backend/README.md)
 - [Administration](mbongo-admin/README.md)
 - [Site de téléchargement](landing/README.md)
+- [Configuration PostgreSQL Neon](docs/NEON_DATABASE.md)
+- [Preparation de l'integration CADECORE](docs/CADECORE_MIGRATION.md)
 
 Version mobile actuelle : **1.0.18+20**. Les espaces agent et marchand s'ouvrent selon les habilitations validées par le serveur.
 

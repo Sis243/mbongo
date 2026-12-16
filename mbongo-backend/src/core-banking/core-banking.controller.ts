@@ -5,6 +5,7 @@ import { CurrentUser } from '../auth/current-user.decorator';
 import type { JwtRequestUser } from '../auth/auth.types';
 import { PrismaService } from '../prisma/prisma.service';
 import type { CoreBankingAdapter } from './core-banking-adapter.interface';
+import { cadecoreUnavailable } from './cadecore-core-banking.adapter';
 
 @ApiTags('Bank')
 @ApiBearerAuth('access-token')
@@ -68,6 +69,8 @@ export class CoreBankingController {
 
   @Get('linked')
   async getLinkedAccounts(@CurrentUser() user: JwtRequestUser) {
+    // Historical local balances must not be presented as CADECORE balances.
+    if (process.env.CORE_BANKING_PROVIDER === 'cadecore') cadecoreUnavailable();
     const accounts = await this.prisma.linkedBankAccount.findMany({
       where: { userId: user.userId },
       orderBy: { linkedAt: 'desc' },

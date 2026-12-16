@@ -59,6 +59,7 @@ emulator-*.png
 /*-local.log
 
 # Local release staging and artifacts
+/.tmp/
 .release/
 .vercel
 /.qa/

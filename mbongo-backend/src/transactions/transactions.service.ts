@@ -1,4 +1,5 @@
 import { decimal, type MoneyValue } from '../common/money';
+import { cadecoreUnavailable } from '../core-banking/cadecore-core-banking.adapter';
 import { Prisma } from '@prisma/client';
 import { ExchangeService } from '../exchange/exchange.service';
 import { MerchantSettlementService } from './merchant-settlement.service';
@@ -1308,6 +1309,7 @@ export class TransactionsService {
   }
 
   private async transferLinkedAccount(userId: string, accountId: string, amount: number, toBank: boolean) {
+    if (process.env.CORE_BANKING_PROVIDER === 'cadecore') cadecoreUnavailable();
     if (isProductionLike()) throw new BadRequestException('Virements bancaires indisponibles : règlement non activé');
     positiveAmount(amount);
     await this.assertKycApproved(userId);

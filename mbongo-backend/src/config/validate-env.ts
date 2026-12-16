@@ -1,4 +1,5 @@
 import { isProductionLike } from './runtime-config';
+import { validateDatabaseUrls } from './database-config';
 
 const productionRequiredVariables = [
   'DATABASE_URL',
@@ -35,5 +36,6 @@ export function validateEnvironment(config: Record<string, unknown>) {
     }
   }
 
+  validateDatabaseUrls(config);
   return config;
 }

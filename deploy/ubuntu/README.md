@@ -1,5 +1,10 @@
 # Mbongo : deploiement Ubuntu sans Docker
 
+La base applicative reste sur Neon, selon la decision du 16 decembre 2026.
+Utiliser [la configuration Neon](../../docs/NEON_DATABASE.md) et le modele
+`backend.env.example` actualise. Les anciennes etapes de restauration locale
+ci-dessous sont historiques et ne font plus partie de la cible de deploiement.
+
 ## Etat et architecture
 
 Ce dossier prepare l'installation ; il ne deploie rien automatiquement.

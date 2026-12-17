@@ -36,9 +36,10 @@ le code. Une configuration obsolete echouera explicitement ; aucun retour vers
 Supabase n'est prevu.
 
 La configuration locale et les tests ne prouvent pas la disponibilite du serveur
-Neon. Le raccordement et les operations de donnees restent a verifier avec une
-connexion Neon autorisee. La remise a zero des soldes Neon n'a pas ete executee
-lors de cette preparation, faute d'acces.
+Neon. Verifier separement l'acces PostgreSQL de l'application et, si necessaire,
+l'acces HTTPS du pilote officiel Neon pour les operations de maintenance.
+Les operations sur les donnees exigent un acces autorise et une sauvegarde dans
+la base. Elles ne sont jamais declenchees automatiquement par un deploiement.
 
 La demande actuelle remplace la cible de base locale decrite dans l'ancien guide
 Ubuntu : utiliser le modele `deploy/ubuntu/backend.env.example` mis a jour et
